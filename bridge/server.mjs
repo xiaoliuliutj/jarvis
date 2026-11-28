@@ -37,6 +37,7 @@ import { sanitizeOutgoingText } from '../core/text-filter.mjs'
 import { readOwnerToken, verifyOwnerToken } from '../core/owner-token.mjs'
 import { createApproval, waitForDecision } from '../core/admin-approvals.mjs'
 import { ensureFileDirs, prepareInbound, listOutboxFiles, takeOutboxBatch, markOutboxSent, isImageFile } from '../core/files.mjs'
+import { driftMood } from '../core/mood.mjs'
 import { logInfo, logWarn, logError } from '../core/logger.mjs'
 
 const config = loadBridgeConfig()
@@ -85,6 +86,14 @@ function broadcast(event) {
 setInterval(() => {
   for (const ws of wss.clients) if (ws.readyState === 1) ws.ping()
 }, 25_000).unref()
+
+// 心情随时间轻微漂移：每小时一次，避免长期卡在同一个值
+const moodDriftTimer = setInterval(() => {
+  for (const principal of listPrincipals()) {
+    try { driftMood(principal.id) } catch {}
+  }
+}, 60 * 60 * 1000)
+moodDriftTimer.unref?.()
 
 wss.on('connection', (ws) => {
   ws.send(JSON.stringify({ type: 'status', ...getStatus() }))
@@ -781,6 +790,7 @@ function shutdown() {
   console.log('[bridge] shutting down...')
   cron.stop()
   schedule.stop()
+  clearInterval(moodDriftTimer)
   for (const adapter of Object.values(adapters)) adapter.stop?.()
   server.close()
   wss.close()

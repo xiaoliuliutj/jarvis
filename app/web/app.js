@@ -1231,43 +1231,85 @@
   el.assistantNameInput?.addEventListener('blur', () => { saveAssistantName() })
 
   // ── 心情显示 ───────────────────────────────────────────────────────────────
-  // 与 core/mood.mjs 的 moodLabel 阈值保持一致，避免 emoji 和文字各说各话
+  // 心情 = 文字状态 + -2~+2 的程度；前端用红→黄→绿渐变条表示好坏
   function moodEmoji(mood) {
     const m = Number(mood) || 0
-    if (m >= 4.5) return '😻'
-    if (m >= 3) return '😊'
-    if (m >= 1) return '🙂'
-    if (m > -1) return '😐'
-    if (m > -2.5) return '😒'
-    if (m > -3.5) return '😤'
-    if (m > -4.5) return '😠'
-    return '😾'
+    if (m >= 1.75) return '😻'
+    if (m >= 1.1) return '😊'
+    if (m >= 0.4) return '🙂'
+    if (m > -0.4) return '😐'
+    if (m > -1.1) return '😒'
+    if (m > -1.75) return '😤'
+    return '😠'
   }
 
   function moodLabel(mood) {
     const m = Number(mood) || 0
-    if (m >= 4.5) return '极度开心'
-    if (m >= 3) return '开心'
-    if (m >= 1) return '平静愉快'
-    if (m > -1) return '平静'
-    if (m > -2.5) return '有点闷'
-    if (m > -3.5) return '不爽'
-    if (m > -4.5) return '生气'
-    return '冷战'
+    if (m >= 1.75) return '超级开心'
+    if (m >= 1.1) return '开心'
+    if (m >= 0.4) return '平静愉快'
+    if (m > -0.4) return '平静'
+    if (m > -1.1) return '有点闷'
+    if (m > -1.75) return '不爽'
+    return '生气'
+  }
+
+  function specialEmoji(special) {
+    if (/起床气|没睡好/.test(special)) return '😤'
+    if (/睡眠|打断/.test(special)) return '😾'
+    return '😤'
+  }
+
+  // -2 红 → 0 黄 → +2 绿，用来给边框和圆点上色
+  function moodColor(mood) {
+    const m = Math.max(-2, Math.min(2, Number(mood) || 0))
+    const t = (m + 2) / 4
+    const hue = Math.round(t * 120)
+    return `hsl(${hue}, 52%, 42%)`
+  }
+
+  function renderMoodBadge(mood, special) {
+    if (!el.moodBadge) return
+    const m = Math.max(-2, Math.min(2, Number(mood) || 0))
+    const rawSpecial = String(special || '').trim()
+    const label = rawSpecial || moodLabel(m)
+    const emoji = rawSpecial ? specialEmoji(rawSpecial) : moodEmoji(m)
+    const degree = `${m >= 0 ? '+' : ''}${m.toFixed(1)}`
+    const pct = Math.max(0, Math.min(100, ((m + 2) / 4) * 100))
+
+    el.moodBadge.textContent = ''
+    const text = document.createElement('span')
+    text.className = 'mood-text'
+    const emojiEl = document.createElement('span')
+    emojiEl.className = 'mood-emoji'
+    emojiEl.textContent = emoji
+    const labelEl = document.createElement('span')
+    labelEl.className = 'mood-label'
+    labelEl.textContent = label
+    const degreeEl = document.createElement('span')
+    degreeEl.className = 'mood-degree'
+    degreeEl.textContent = degree
+    text.append(emojiEl, labelEl, degreeEl)
+
+    const track = document.createElement('span')
+    track.className = 'mood-track'
+    const dot = document.createElement('span')
+    dot.className = 'mood-dot'
+    dot.style.left = `${pct}%`
+    track.appendChild(dot)
+
+    el.moodBadge.append(text, track)
+    el.moodBadge.style.setProperty('--mood-color', moodColor(m))
+    el.moodBadge.classList.toggle('mood-special', !!rawSpecial)
+    el.moodBadge.classList.remove('hidden')
+    el.moodBadge.title = `当前心情：${label}（${degree}）${rawSpecial ? `｜特殊状态：${rawSpecial}` : ''}`
   }
 
   async function loadMood() {
     if (!state.token || !el.moodBadge) return
     try {
       const data = await api('/api/v1/mood')
-      const mood = Number(data.mood) || 0
-      const rawState = String(data.state || '').trim()
-      const special = /起床气|没睡好/.test(rawState)
-      const label = special ? rawState : moodLabel(mood)
-      const emoji = special ? '😤' : moodEmoji(mood)
-      el.moodBadge.textContent = `${emoji} ${label}`
-      el.moodBadge.title = `当前心情：${label}（${mood > 0 ? '+' + mood : mood}）`
-      el.moodBadge.classList.remove('hidden')
+      renderMoodBadge(data.mood, data.special)
     } catch {
       // 心情只是装饰，失败不打扰
     }

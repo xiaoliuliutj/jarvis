@@ -1029,14 +1029,16 @@ function buildServer() {
     try {
       const file = path.join(ROOT, 'userdata', principal.id, 'workspace', 'mood.json')
       const data = JSON.parse(fs.readFileSync(file, 'utf-8'))
+      const mood = Math.max(-2, Math.min(2, Number(data.mood) || 0))
       res.json({
         ok: true,
-        mood: Number(data.mood) || 0,
+        mood,
         state: String(data.state || ''),
+        special: String(data.special || ''),
         updatedAt: data.updatedAt || '',
       })
     } catch {
-      res.json({ ok: true, mood: 0, state: '平静' })
+      res.json({ ok: true, mood: 0, state: '平静', special: '' })
     }
   })
 
