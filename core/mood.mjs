@@ -17,7 +17,7 @@ import { workspaceDir, ensureDir } from './paths.mjs'
 
 const MOOD_MIN = -2
 const MOOD_MAX = 2
-const DEFAULT_NOTE = 'mood: -2~+2 连续刻度（正=积极，负=消极）；state=文字状态；special=特殊状态；driftTrend=时间漂移方向；桥接进程每小时按趋势漂移，时间漂移上限 ±1；Jarvis 24:00睡 07:00醒'
+const DEFAULT_NOTE = 'mood: -2~+2 连续刻度（正=积极，负=消极）；state=文字状态；special=特殊状态；driftTrend=时间漂移方向；driftTrendUntil=趋势转向时间；桥接进程每小时按趋势漂移，趋势持续5-10小时后转向，时间漂移上限 ±1；Jarvis 24:00睡 07:00醒'
 const GRUMPY_MS = 20 * 60 * 1000
 
 function moodFile(principalId) {
@@ -62,6 +62,7 @@ function defaultMood() {
     state: '平静',
     special: '',
     driftTrend: 0,
+    driftTrendUntil: null,
     lastTalkAt: null,
     lastWakeupAt: null,
     nightInterruptions: 0,
@@ -81,6 +82,7 @@ export function readMood(principalId) {
       state: String(data.state || '') || moodLabel(data.mood),
       special: String(data.special || ''),
       driftTrend: Math.max(-1, Math.min(1, Number(data.driftTrend) || 0)),
+      driftTrendUntil: data.driftTrendUntil || null,
       nightInterruptions: Math.max(0, Number(data.nightInterruptions) || 0),
       note: String(data.note || DEFAULT_NOTE),
     }
@@ -213,8 +215,21 @@ export function prepareMood(principalId, { text = '', isChat = true, now = new D
 export function driftMood(principalId, { now = new Date() } = {}) {
   const mood = readMood(principalId)
   const current = Number(mood.mood) || 0
-  let trend = Number(mood.driftTrend) || (Math.random() < 0.5 ? -1 : 1)
-  if (Math.random() < 0.15) trend = -trend
+  const nowMs = now.getTime()
+  let trend = Number(mood.driftTrend) || 0
+  let trendUntil = Date.parse(mood.driftTrendUntil) || 0
+
+  // 趋势持续 5~10 小时后转向；旧数据没有 until 时补一个时长，不立刻转向
+  if (!trend) {
+    trend = Math.random() < 0.5 ? -1 : 1
+    trendUntil = nowMs + (5 + Math.random() * 5) * 3600_000
+  } else if (!Number.isFinite(trendUntil) || !trendUntil) {
+    trendUntil = nowMs + (5 + Math.random() * 5) * 3600_000
+  } else if (nowMs >= trendUntil) {
+    trend = -trend
+    trendUntil = nowMs + (5 + Math.random() * 5) * 3600_000
+  }
+
   const magnitude = 0.08 + Math.random() * 0.1 // 0.08 ~ 0.18
   const drift = trend * magnitude
 
@@ -232,6 +247,7 @@ export function driftMood(principalId, { now = new Date() } = {}) {
 
   mood.mood = next
   mood.driftTrend = trend
+  mood.driftTrendUntil = new Date(trendUntil).toISOString()
   applyState(mood, now)
   mood.updatedAt = now.toISOString()
   return writeMood(principalId, mood)
