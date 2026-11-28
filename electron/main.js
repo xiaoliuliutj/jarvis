@@ -173,6 +173,7 @@ function createWindow() {
     frame: false,
     resizable: true,
     backgroundColor: '#f7faf6',
+    icon: path.join(APP_DIR, process.platform === 'win32' ? 'jarvis.ico' : 'jarvis-preview.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
