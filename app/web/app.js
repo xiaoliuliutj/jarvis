@@ -1231,26 +1231,29 @@
   el.assistantNameInput?.addEventListener('blur', () => { saveAssistantName() })
 
   // ── 心情显示 ───────────────────────────────────────────────────────────────
+  // 与 core/mood.mjs 的 moodLabel 阈值保持一致，避免 emoji 和文字各说各话
   function moodEmoji(mood) {
     const m = Number(mood) || 0
-    if (m >= 5) return '😻'
+    if (m >= 4.5) return '😻'
     if (m >= 3) return '😊'
     if (m >= 1) return '🙂'
-    if (m >= 0) return '😐'
-    if (m >= -1) return '😒'
-    if (m >= -3) return '😤'
-    return '😠'
+    if (m > -1) return '😐'
+    if (m > -2.5) return '😒'
+    if (m > -3.5) return '😤'
+    if (m > -4.5) return '😠'
+    return '😾'
   }
 
   function moodLabel(mood) {
     const m = Number(mood) || 0
-    if (m >= 5) return '超级开心'
+    if (m >= 4.5) return '极度开心'
     if (m >= 3) return '开心'
     if (m >= 1) return '平静愉快'
-    if (m >= 0) return '平静'
-    if (m >= -1) return '有点闷'
-    if (m >= -3) return '不爽'
-    return '生气'
+    if (m > -1) return '平静'
+    if (m > -2.5) return '有点闷'
+    if (m > -3.5) return '不爽'
+    if (m > -4.5) return '生气'
+    return '冷战'
   }
 
   async function loadMood() {
@@ -1258,8 +1261,11 @@
     try {
       const data = await api('/api/v1/mood')
       const mood = Number(data.mood) || 0
-      const label = String(data.state || '').trim() || moodLabel(mood)
-      el.moodBadge.textContent = `${moodEmoji(mood)} ${label}`
+      const rawState = String(data.state || '').trim()
+      const special = /起床气|没睡好/.test(rawState)
+      const label = special ? rawState : moodLabel(mood)
+      const emoji = special ? '😤' : moodEmoji(mood)
+      el.moodBadge.textContent = `${emoji} ${label}`
       el.moodBadge.title = `当前心情：${label}（${mood > 0 ? '+' + mood : mood}）`
       el.moodBadge.classList.remove('hidden')
     } catch {
