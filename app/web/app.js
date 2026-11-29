@@ -119,18 +119,12 @@
     fileViewerHint: $('fileViewerHint'),
     fileViewerSystem: $('fileViewerSystem'),
     fileViewerDownload: $('fileViewerDownload'),
+    fileViewerMinimize: $('fileViewerMinimize'),
     fileViewerClose: $('fileViewerClose'),
-    fileExitSheet: $('fileExitSheet'),
-    fileExitBackdrop: $('fileExitBackdrop'),
-    fileExitMinimize: $('fileExitMinimize'),
-    fileExitQuit: $('fileExitQuit'),
-    fileExitCancel: $('fileExitCancel'),
-    minimizedDock: $('minimizedDock'),
-    minimizedPanel: $('minimizedPanel'),
+    minimizedShelf: $('minimizedShelf'),
     minimizedToggle: $('minimizedToggle'),
     minimizedCount: $('minimizedCount'),
     minimizedList: $('minimizedList'),
-    minimizedClear: $('minimizedClear'),
     toolCount: $('toolCount'),
     toolSearch: $('toolSearch'),
     toolScope: $('toolScope'),
@@ -673,6 +667,7 @@
 
   let viewerFile = null
   let viewerRenderToken = 0
+  let minimizedShelfCollapsed = false
 
   function fileExt(name) {
     const parts = String(name || '').split('.')
@@ -704,7 +699,6 @@
 
   function openFileViewer(raw) {
     if (!el.fileViewer || !el.fileViewerBody) return
-    hideFileExitSheet()
     const item = {
       id: raw?.id || '',
       name: raw?.name || '文件',
@@ -714,7 +708,6 @@
     }
     item.key = item.id ? `id:${item.id}` : `url:${item.url}`
     viewerFile = item
-    if (el.minimizedPanel) el.minimizedPanel.classList.add('hidden')
     el.fileViewerName.textContent = item.name
     el.fileViewer.classList.remove('hidden')
     document.body.classList.add('viewer-open')
@@ -734,6 +727,9 @@
     body.textContent = ''
     setViewerHint('')
     const type = viewerTypeOf(item)
+    if (el.fileViewerSystem) {
+      el.fileViewerSystem.classList.toggle('hidden', type === 'image' || type === 'video' || type === 'audio')
+    }
     const src = viewerFileUrl(item)
     if (!src) {
       renderViewerEmpty('文件地址为空，可能已被清理')
@@ -880,17 +876,7 @@
     } catch {}
   }
 
-  function requestCloseFileViewer() {
-    if (!viewerFile || !el.fileExitSheet) return
-    el.fileExitSheet.classList.remove('hidden')
-  }
-
-  function hideFileExitSheet() {
-    if (el.fileExitSheet) el.fileExitSheet.classList.add('hidden')
-  }
-
   function closeFileViewer() {
-    hideFileExitSheet()
     if (!el.fileViewer) return
     el.fileViewer.classList.add('hidden')
     if (el.fileViewerBody) el.fileViewerBody.textContent = ''
@@ -904,7 +890,7 @@
     if (!viewerFile) return
     addMinimizedFile(viewerFile)
     closeFileViewer()
-    toast('已最小化到右侧喵～')
+    toast('已最小化到会话顶部喵～')
   }
 
   function quitViewerFile() {
@@ -942,8 +928,8 @@
       addedAt: Date.now(),
     })
     writeMinimizedFiles(list)
-    renderMinimizedDock()
-    if (el.minimizedPanel) el.minimizedPanel.classList.remove('hidden')
+    minimizedShelfCollapsed = false
+    renderMinimizedShelf()
   }
 
   function removeMinimizedFile(key, opts = {}) {
@@ -952,45 +938,38 @@
     const after = before.filter(item => item.key !== key)
     if (after.length === before.length) return
     writeMinimizedFiles(after)
-    renderMinimizedDock()
-    if (!opts.silent) toast('已经从右侧移除喵')
+    renderMinimizedShelf()
+    if (!opts.silent) toast('已经移除喵')
   }
 
-  function renderMinimizedDock() {
-    if (!el.minimizedDock || !el.minimizedList) return
+  function renderMinimizedShelf() {
+    if (!el.minimizedShelf || !el.minimizedList) return
     const items = readMinimizedFiles()
-    const visible = !!state.token && state.tab === 'chat' && items.length > 0
-    el.minimizedDock.classList.toggle('hidden', !visible)
-    if (!visible) {
-      if (el.minimizedPanel) el.minimizedPanel.classList.add('hidden')
-      return
-    }
+    const visible = !!state.token && items.length > 0
+    el.minimizedShelf.classList.toggle('hidden', !visible)
+    if (!visible) return
     if (el.minimizedCount) {
       el.minimizedCount.textContent = items.length > 99 ? '99+' : String(items.length)
-      el.minimizedCount.classList.toggle('hidden', items.length === 0)
     }
+    el.minimizedShelf.classList.toggle('collapsed', minimizedShelfCollapsed)
+    if (el.minimizedToggle) el.minimizedToggle.textContent = minimizedShelfCollapsed ? '展开' : '收起'
     el.minimizedList.textContent = ''
     for (const item of items) {
-      const row = document.createElement('div')
-      row.className = 'minimized-item'
-      row.setAttribute('role', 'button')
-      row.tabIndex = 0
-      const icon = document.createElement('span')
-      icon.className = 'minimized-item-icon'
-      icon.textContent = fileVisual(item.name).label.slice(0, 4)
-      const info = document.createElement('span')
-      info.className = 'minimized-item-info'
+      const visual = fileVisual(item.name)
+      const card = document.createElement('div')
+      card.className = 'minimized-shelf-item'
+      card.title = item.name
+      card.setAttribute('role', 'button')
+      card.tabIndex = 0
+      const type = document.createElement('span')
+      type.className = `shelf-type ${visual.cls}`
+      type.textContent = visual.label.slice(0, 4)
       const name = document.createElement('span')
-      name.className = 'minimized-item-name'
+      name.className = 'shelf-name'
       name.textContent = item.name
-      const meta = document.createElement('span')
-      meta.className = 'minimized-item-meta'
-      meta.textContent = [fileVisual(item.name).type, item.size ? formatSize(item.size) : ''].filter(Boolean).join(' · ')
-      info.appendChild(name)
-      info.appendChild(meta)
       const remove = document.createElement('button')
       remove.type = 'button'
-      remove.className = 'minimized-item-remove'
+      remove.className = 'shelf-remove'
       remove.setAttribute('aria-label', `关闭 ${item.name}`)
       remove.textContent = '×'
       remove.addEventListener('click', event => {
@@ -999,19 +978,18 @@
       })
       const open = () => {
         openFileViewer({ id: item.id, name: item.name, url: item.url, kind: item.kind, size: item.size })
-        if (el.minimizedPanel) el.minimizedPanel.classList.add('hidden')
       }
-      row.addEventListener('click', open)
-      row.addEventListener('keydown', event => {
+      card.addEventListener('click', open)
+      card.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           open()
         }
       })
-      row.appendChild(icon)
-      row.appendChild(info)
-      row.appendChild(remove)
-      el.minimizedList.appendChild(row)
+      card.appendChild(type)
+      card.appendChild(name)
+      card.appendChild(remove)
+      el.minimizedList.appendChild(card)
     }
   }
 
@@ -2264,7 +2242,7 @@
       scrollToBottom()
       markReadSoon()
     }
-    renderMinimizedDock()
+    renderMinimizedShelf()
     if (name === 'tools') loadTools()
     if (name === 'usage') loadUsage()
     if (name === 'settings') loadSettings()
@@ -3414,49 +3392,24 @@
     item.addEventListener('click', () => pickAttachment(item.dataset.kind))
   }
 
-  if (el.fileViewerClose) el.fileViewerClose.addEventListener('click', requestCloseFileViewer)
+  if (el.fileViewerClose) el.fileViewerClose.addEventListener('click', quitViewerFile)
   if (el.fileViewer) {
     el.fileViewer.addEventListener('click', event => {
-      if (event.target === el.fileViewer) requestCloseFileViewer()
+      if (event.target === el.fileViewer) quitViewerFile()
     })
   }
   if (el.fileViewerDownload) el.fileViewerDownload.addEventListener('click', downloadViewerFile)
   if (el.fileViewerSystem) el.fileViewerSystem.addEventListener('click', openViewerSystem)
-  if (el.fileExitBackdrop) el.fileExitBackdrop.addEventListener('click', hideFileExitSheet)
-  if (el.fileExitCancel) el.fileExitCancel.addEventListener('click', hideFileExitSheet)
-  if (el.fileExitMinimize) el.fileExitMinimize.addEventListener('click', minimizeViewerFile)
-  if (el.fileExitQuit) el.fileExitQuit.addEventListener('click', quitViewerFile)
+  if (el.fileViewerMinimize) el.fileViewerMinimize.addEventListener('click', minimizeViewerFile)
   if (el.minimizedToggle) {
-    el.minimizedToggle.addEventListener('click', event => {
-      event.stopPropagation()
-      if (el.minimizedPanel) el.minimizedPanel.classList.toggle('hidden')
+    el.minimizedToggle.addEventListener('click', () => {
+      minimizedShelfCollapsed = !minimizedShelfCollapsed
+      renderMinimizedShelf()
     })
   }
-  if (el.minimizedClear) {
-    el.minimizedClear.addEventListener('click', event => {
-      event.stopPropagation()
-      writeMinimizedFiles([])
-      renderMinimizedDock()
-      toast('右侧最小化的文件已全部关闭喵')
-    })
-  }
-  document.addEventListener('click', event => {
-    if (!el.minimizedPanel || el.minimizedPanel.classList.contains('hidden')) return
-    if (el.minimizedPanel.contains(event.target) || el.minimizedToggle?.contains(event.target)) return
-    el.minimizedPanel.classList.add('hidden')
-  })
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return
-    if (el.fileExitSheet && !el.fileExitSheet.classList.contains('hidden')) {
-      hideFileExitSheet()
-      return
-    }
-    if (el.fileViewer && !el.fileViewer.classList.contains('hidden')) {
-      requestCloseFileViewer()
-      return
-    }
-    if (el.minimizedPanel && !el.minimizedPanel.classList.contains('hidden')) {
-      el.minimizedPanel.classList.add('hidden')
+    if (event.key === 'Escape' && el.fileViewer && !el.fileViewer.classList.contains('hidden')) {
+      quitViewerFile()
     }
   })
 

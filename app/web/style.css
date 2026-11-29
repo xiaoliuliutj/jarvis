@@ -651,172 +651,127 @@ body.viewer-open { overflow: hidden; }
   cursor: pointer;
 }
 
-/* 退出文件时的两个选项（要盖在文件查看器之上） */
-#fileExitSheet { z-index: 90; }
-.file-exit-title {
-  padding: 2px 4px 12px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
+/* 文件查看器头部：两个明确的动作按钮 */
+.file-viewer-btn.minimize {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.14);
 }
-.file-exit-options { display: flex; flex-direction: column; gap: 9px; }
-.file-exit-btn {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 13px 14px;
-  text-align: left;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  color: var(--text);
-  cursor: pointer;
-}
-.file-exit-btn:active { transform: scale(0.995); }
-.file-exit-icon {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: rgba(18, 59, 47, 0.08);
-  font-size: 16px;
-}
-.file-exit-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.file-exit-text b { font-size: 14px; font-weight: 600; }
-.file-exit-text small { font-size: 12px; color: var(--muted); }
-
-/* 右侧最小化列表 */
-.minimized-dock {
-  position: fixed;
-  right: 16px;
-  bottom: 96px;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-.minimized-dock.hidden { display: none !important; }
-.minimized-toggle {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 42px;
-  height: 42px;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  background: var(--card);
-  box-shadow: 0 6px 18px rgba(18, 59, 47, 0.16);
-  cursor: pointer;
-}
-.minimized-toggle:active { transform: scale(0.97); }
-.minimized-icon { font-size: 19px; line-height: 1; }
-.minimized-count {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--green);
+.file-viewer-btn.quit {
+  border-color: #1c5140;
+  background: #1c5140;
   color: #fff;
-  font-size: 11px;
-  line-height: 18px;
-  text-align: center;
-  box-shadow: 0 2px 6px rgba(18, 59, 47, 0.3);
 }
-.minimized-count.hidden { display: none !important; }
-.minimized-panel {
-  width: min(292px, calc(100vw - 32px));
-  max-height: min(52vh, 420px);
-  overflow: auto;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 12px 32px rgba(18, 59, 47, 0.18);
-  padding: 10px;
+
+/* 顶部最小化文件架（贴在会话标题栏下面） */
+.minimized-shelf {
+  flex: 0 0 auto;
+  z-index: 7;
+  padding: 7px 10px 8px;
+  background: #f1eee4;
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 3px 10px rgba(18, 59, 47, 0.05);
 }
-.minimized-panel.hidden { display: none !important; }
-.minimized-head {
+.minimized-shelf.hidden { display: none !important; }
+.minimized-shelf-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 4px 9px;
-  font-size: 12px;
+  padding: 0 2px 6px;
+  font-size: 11px;
   color: var(--muted);
 }
-.minimized-clear {
+.minimized-shelf-title b {
+  display: inline-block;
+  min-width: 16px;
+  margin-left: 2px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(18, 59, 47, 0.1);
+  color: var(--green);
+  font-size: 10.5px;
+  line-height: 16px;
+  text-align: center;
+}
+.minimized-shelf-toggle {
+  padding: 2px 4px;
   border: none;
   background: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
   cursor: pointer;
-  padding: 2px 4px;
 }
-.minimized-clear:active { opacity: 0.6; }
-.minimized-list { display: flex; flex-direction: column; gap: 6px; }
-.minimized-item {
+.minimized-shelf-list {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 0 2px 2px;
+  scrollbar-width: none;
+}
+.minimized-shelf-list::-webkit-scrollbar { display: none; }
+.minimized-shelf.collapsed .minimized-shelf-list { display: none; }
+.minimized-shelf-item {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 9px 9px;
+  gap: 7px;
+  max-width: 195px;
+  padding: 6px 7px 6px 8px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--canvas);
-  color: var(--text);
-  text-align: left;
+  background: var(--card);
+  box-shadow: 0 2px 5px rgba(18, 59, 47, 0.06);
   cursor: pointer;
 }
-.minimized-item:active { transform: scale(0.995); }
-.minimized-item-icon {
+.minimized-shelf-item:active { transform: scale(0.99); }
+.shelf-type {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  min-width: 30px;
   height: 28px;
-  border-radius: 8px;
+  padding: 0 5px;
+  border-radius: 7px;
   background: rgba(18, 59, 47, 0.08);
-  font-size: 10px;
-  font-weight: 700;
   color: var(--green);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
 }
-.minimized-item-info { flex: 1 1 auto; min-width: 0; }
-.minimized-item-name {
-  display: block;
+.shelf-type.pdf { background: #fdecea; color: #a33a2b; }
+.shelf-type.doc { background: #e8eefc; color: #2b4c8c; }
+.shelf-type.sheet { background: #e6f3ea; color: #1c6640; }
+.shelf-type.ppt { background: #fdf0e3; color: #a8621a; }
+.shelf-type.zip { background: #f0ece2; color: #6f5b32; }
+.shelf-type.text { background: #eef0ee; color: #4c5a52; }
+.shelf-name {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 12px;
+  color: var(--text);
 }
-.minimized-item-meta { display: block; margin-top: 2px; font-size: 10.5px; color: var(--muted); }
-.minimized-item-remove {
+.shelf-remove {
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: none;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 13px;
   line-height: 1;
   cursor: pointer;
 }
-.minimized-item-remove:active { background: rgba(18, 59, 47, 0.08); }
+.shelf-remove:active { background: rgba(18, 59, 47, 0.08); }
 @media (max-width: 380px) {
-  .minimized-dock { right: 10px; bottom: 88px; }
-  .minimized-panel { width: calc(100vw - 24px); }
+  .minimized-shelf-item { max-width: 152px; }
 }
+
 .media-chip { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
 
 .file-card {
