@@ -44,6 +44,7 @@ import { verifyOwnerToken } from '../../core/owner-token.mjs'
 import { queryOr } from '../../core/query-client.mjs'
 import { tailUiMessages, beforeUiMessages, afterUiMessages, uiReadInfo, historyTexts } from '../../core/read-model.mjs'
 import { listPendingApprovals, decideApproval } from '../../core/admin-approvals.mjs'
+import { parseFilePreview } from '../../core/file-parsers/index.mjs'
 
 export const id = 'app'
 
@@ -731,6 +732,32 @@ function buildServer() {
       res.status(500).json({ ok: false, error: '文件读取失败' })
     }
   })
+
+  // App 内文件查看器：把 PDF / Word / Excel / 文本解析成文字预览
+  app.get('/api/v1/file/:id/preview', auth, asyncRoute(async (req, res) => {
+    const item = getStagedFile(String(req.params.id || ''))
+    if (!item) return res.status(404).json({ ok: false, error: '文件不存在或已过期' })
+    try {
+      if (!fs.existsSync(item.filePath)) return res.status(410).json({ ok: false, error: '文件已清理' })
+      const stat = fs.statSync(item.filePath)
+      if (stat.size > 30 * 1024 * 1024) {
+        return res.json({ ok: true, name: item.fileName, size: stat.size, parser: null, text: '', meta: { note: '文件太大，暂不生成预览' } })
+      }
+      const buffer = fs.readFileSync(item.filePath)
+      const preview = await parseFilePreview({ fileName: item.fileName, buffer, maxChars: 20000 })
+      res.json({
+        ok: true,
+        name: item.fileName,
+        size: stat.size,
+        parser: preview.parser,
+        text: preview.text || '',
+        meta: preview.meta || {},
+      })
+    } catch (err) {
+      logError('app.file.preview.fail', err.message, { fileId: req.params.id })
+      res.status(500).json({ ok: false, error: '预览生成失败' })
+    }
+  }))
 
   // ── v1：App 管理台 ────────────────────────────────────────────────────────
 

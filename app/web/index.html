@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123b2f" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.png" />
-  <link rel="stylesheet" href="/style.css?v=88" />
+  <link rel="stylesheet" href="/style.css?v=89" />
   <title>Jarvis</title>
 </head>
 <body>
@@ -271,15 +271,49 @@
     </div>
   </div>
 
-  <div id="imageViewer" class="image-viewer hidden">
-    <div class="image-viewer-bar">
-      <span id="imageViewerName" class="image-viewer-name">图片</span>
-      <div class="image-viewer-actions">
-        <button id="imageDownloadBtn" class="image-viewer-btn">下载</button>
-        <button id="imageCloseBtn" class="image-viewer-btn close" aria-label="关闭">×</button>
+  <div id="fileViewer" class="file-viewer hidden">
+    <div class="file-viewer-bar">
+      <span id="fileViewerName" class="file-viewer-name">文件</span>
+      <div class="file-viewer-actions">
+        <button id="fileViewerSystem" class="file-viewer-btn">系统打开</button>
+        <button id="fileViewerDownload" class="file-viewer-btn">下载</button>
+        <button id="fileViewerClose" class="file-viewer-btn close" aria-label="关闭">×</button>
       </div>
     </div>
-    <img id="imageViewerImg" alt="图片预览" />
+    <div id="fileViewerHint" class="file-viewer-hint hidden"></div>
+    <div id="fileViewerBody" class="file-viewer-body"></div>
+  </div>
+
+  <div id="fileExitSheet" class="sheet hidden">
+    <div id="fileExitBackdrop" class="sheet-backdrop"></div>
+    <div class="sheet-panel">
+      <div class="file-exit-title">这个文件要怎么处理？</div>
+      <div class="file-exit-options">
+        <button id="fileExitMinimize" class="file-exit-btn">
+          <span class="file-exit-icon">🗕</span>
+          <span class="file-exit-text"><b>最小化到右侧</b><small>收起后还能从右侧随时点开</small></span>
+        </button>
+        <button id="fileExitQuit" class="file-exit-btn">
+          <span class="file-exit-icon">✕</span>
+          <span class="file-exit-text"><b>直接退出</b><small>关掉文件，不在右侧保留入口</small></span>
+        </button>
+      </div>
+      <button id="fileExitCancel" class="sheet-cancel">取消</button>
+    </div>
+  </div>
+
+  <div id="minimizedDock" class="minimized-dock hidden">
+    <div id="minimizedPanel" class="minimized-panel hidden">
+      <div class="minimized-head">
+        <span>最小化的文件</span>
+        <button id="minimizedClear" class="minimized-clear">全部关闭</button>
+      </div>
+      <div id="minimizedList" class="minimized-list"></div>
+    </div>
+    <button id="minimizedToggle" class="minimized-toggle" aria-label="最小化的文件">
+      <span class="minimized-icon">🗂</span>
+      <span id="minimizedCount" class="minimized-count hidden">0</span>
+    </button>
   </div>
 
   <div id="login" class="setup hidden">
@@ -445,6 +479,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=97"></script>
+  <script src="/app.js?v=98"></script>
 </body>
 </html>
