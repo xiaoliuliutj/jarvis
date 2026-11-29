@@ -963,15 +963,18 @@
   function renderMinimizedShelf() {
     if (!el.minimizedShelf || !el.minimizedList) return
     const items = readMinimizedFiles()
-    const visible = !!state.token && items.length > 0
+    // 文件架常驻：即使没有最小化文件，也保留入口和数量
+    const visible = !!state.token
     el.minimizedShelf.classList.toggle('hidden', !visible)
     if (!visible) return
+    el.minimizedShelf.classList.toggle('is-empty', items.length === 0)
     if (el.minimizedCount) {
       el.minimizedCount.textContent = items.length > 99 ? '99+' : String(items.length)
     }
-    el.minimizedShelf.classList.toggle('collapsed', minimizedShelfCollapsed)
-    if (el.minimizedChevron) el.minimizedChevron.textContent = minimizedShelfCollapsed ? '▸' : '▾'
+    el.minimizedShelf.classList.toggle('collapsed', minimizedShelfCollapsed || items.length === 0)
+    if (el.minimizedChevron) el.minimizedChevron.textContent = (minimizedShelfCollapsed || items.length === 0) ? '▸' : '▾'
     el.minimizedList.textContent = ''
+    if (!items.length) return
     for (const item of items) {
       const visual = fileVisual(item.name)
       const card = document.createElement('div')
