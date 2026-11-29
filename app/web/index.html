@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123b2f" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.png" />
-  <link rel="stylesheet" href="/style.css?v=90" />
+  <link rel="stylesheet" href="/style.css?v=91" />
   <title>Jarvis</title>
 </head>
 <body>
@@ -36,13 +36,6 @@
 
     <main id="main">
       <section id="view-chat" class="view view-chat">
-        <div id="minimizedShelf" class="minimized-shelf hidden">
-          <div class="minimized-shelf-head">
-            <span class="minimized-shelf-title">最小化文件 <b id="minimizedCount">0</b></span>
-            <button id="minimizedToggle" class="minimized-shelf-toggle" type="button">收起</button>
-          </div>
-          <div id="minimizedList" class="minimized-shelf-list"></div>
-        </div>
         <div id="olderLoading" class="older-loading hidden">
           <span class="older-spinner"></span>
           <span id="olderLoadingText">正在加载更早消息…</span>
@@ -50,6 +43,14 @@
         <div class="chat-scroll-wrap">
           <div id="messages" aria-live="polite">
             <div class="empty-state" id="chatEmpty">和 Jarvis 说点什么喵～</div>
+          </div>
+          <div id="minimizedShelf" class="minimized-rail hidden">
+            <button id="minimizedToggle" class="minimized-rail-head" type="button">
+              <span class="rail-head-label">文件架</span>
+              <b id="minimizedCount">0</b>
+              <span id="minimizedChevron" class="rail-chevron">▾</span>
+            </button>
+            <div id="minimizedList" class="minimized-rail-list"></div>
           </div>
           <div id="chatScrollbar" class="chat-scrollbar hidden">
             <div id="chatScrollbarThumb" class="chat-scrollbar-thumb"></div>
@@ -456,6 +457,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=99"></script>
+  <script src="/app.js?v=100"></script>
 </body>
 </html>

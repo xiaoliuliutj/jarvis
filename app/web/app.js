@@ -124,6 +124,7 @@
     minimizedShelf: $('minimizedShelf'),
     minimizedToggle: $('minimizedToggle'),
     minimizedCount: $('minimizedCount'),
+    minimizedChevron: $('minimizedChevron'),
     minimizedList: $('minimizedList'),
     toolCount: $('toolCount'),
     toolSearch: $('toolSearch'),
@@ -952,30 +953,34 @@
       el.minimizedCount.textContent = items.length > 99 ? '99+' : String(items.length)
     }
     el.minimizedShelf.classList.toggle('collapsed', minimizedShelfCollapsed)
-    if (el.minimizedToggle) el.minimizedToggle.textContent = minimizedShelfCollapsed ? '展开' : '收起'
+    if (el.minimizedChevron) el.minimizedChevron.textContent = minimizedShelfCollapsed ? '▸' : '▾'
     el.minimizedList.textContent = ''
     for (const item of items) {
       const visual = fileVisual(item.name)
       const card = document.createElement('div')
-      card.className = 'minimized-shelf-item'
+      card.className = 'minimized-rail-item'
       card.title = item.name
       card.setAttribute('role', 'button')
       card.tabIndex = 0
+      const top = document.createElement('div')
+      top.className = 'rail-item-top'
       const type = document.createElement('span')
       type.className = `shelf-type ${visual.cls}`
       type.textContent = visual.label.slice(0, 4)
-      const name = document.createElement('span')
-      name.className = 'shelf-name'
-      name.textContent = item.name
       const remove = document.createElement('button')
       remove.type = 'button'
-      remove.className = 'shelf-remove'
+      remove.className = 'rail-remove'
       remove.setAttribute('aria-label', `关闭 ${item.name}`)
       remove.textContent = '×'
       remove.addEventListener('click', event => {
         event.stopPropagation()
         removeMinimizedFile(item.key)
       })
+      top.appendChild(type)
+      top.appendChild(remove)
+      const name = document.createElement('div')
+      name.className = 'rail-name'
+      name.textContent = item.name
       const open = () => {
         openFileViewer({ id: item.id, name: item.name, url: item.url, kind: item.kind, size: item.size })
       }
@@ -986,9 +991,8 @@
           open()
         }
       })
-      card.appendChild(type)
+      card.appendChild(top)
       card.appendChild(name)
-      card.appendChild(remove)
       el.minimizedList.appendChild(card)
     }
   }
