@@ -1641,3 +1641,25 @@ body.viewer-open { overflow: hidden; }
   .stat-grid { grid-template-columns: repeat(4, 1fr); }
   #view-tools, #view-usage, #view-settings { max-width: 720px; width: 100%; margin: 0 auto; }
 }
+
+/* 短暂浮动提示（自动消失，不进入聊天记录） */
+.flash-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  z-index: 120;
+  max-width: 76vw;
+  padding: 8px 15px;
+  border-radius: 999px;
+  background: rgba(18, 59, 47, 0.92);
+  color: #f6f4ec;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  box-shadow: 0 6px 20px rgba(18, 59, 47, 0.22);
+}
+.flash-toast.show { opacity: 1; transform: translate(-50%, 0); }

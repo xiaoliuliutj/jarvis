@@ -468,6 +468,23 @@
     appendMessage({ role: 'system', text, ts: new Date().toISOString() })
   }
 
+  // 短暂出现后自动消失的浮动提示（不会留在聊天记录里）
+  let flashNode = null
+  let flashTimer = null
+  function flash(text) {
+    if (!flashNode) {
+      flashNode = document.createElement('div')
+      flashNode.className = 'flash-toast'
+      document.body.appendChild(flashNode)
+    }
+    flashNode.textContent = text || ''
+    flashNode.classList.add('show')
+    clearTimeout(flashTimer)
+    flashTimer = setTimeout(() => {
+      if (flashNode) flashNode.classList.remove('show')
+    }, 1600)
+  }
+
   const CONTEXT_GROUPS = [
     { id: 'system', label: '系统', color: '#3987e5', ids: ['system_prompt'] },
     { id: 'messages', label: '历史', color: '#d95926', ids: ['messages'] },
@@ -891,6 +908,7 @@
     if (!viewerFile) return
     addMinimizedFile(viewerFile)
     closeFileViewer()
+    flash('已最小化到文件架')
   }
 
   function quitViewerFile() {
