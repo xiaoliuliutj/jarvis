@@ -385,7 +385,7 @@ body { overflow: hidden; }
 .empty-state { color: var(--muted); font-size: 13px; text-align: center; padding: 32px 12px; }
 
 .msg {
-  max-width: 88%;
+  max-width: 84%;
   padding: 8px 11px;
   border-radius: 12px;
   font-size: 14px;
@@ -417,6 +417,11 @@ body { overflow: hidden; }
 }
 .msg .meta { display: block; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
 .msg.user .meta { color: rgba(246, 244, 236, 0.6); }
+/* 右侧文件架展开时，气泡收窄，避免压在文件架下面 */
+#messages.rail-open .msg,
+#messages.rail-open .msg.system { max-width: calc(100% - 96px); }
+#messages.rail-open .msg.user,
+#messages.rail-open .msg.system { margin-right: 96px; }
 
 .msg img.media {
   display: block;
@@ -666,28 +671,28 @@ body.viewer-open { overflow: hidden; }
 .minimized-rail {
   position: absolute;
   top: 8px;
-  right: 14px;
+  right: 12px;
   z-index: 7;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
-  width: 106px;
+  width: 86px;
   max-height: calc(100% - 16px);
 }
 .minimized-rail.hidden { display: none !important; }
 .minimized-rail-head {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   width: 100%;
-  padding: 4px 6px;
+  padding: 4px 5px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.92);
   box-shadow: 0 2px 6px rgba(18, 59, 47, 0.1);
   color: var(--muted);
-  font-size: 10px;
+  font-size: 9.5px;
   line-height: 14px;
   cursor: pointer;
 }
@@ -737,13 +742,13 @@ body.viewer-open { overflow: hidden; }
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 26px;
-  height: 16px;
-  padding: 0 4px;
+  min-width: 24px;
+  height: 15px;
+  padding: 0 3px;
   border-radius: 5px;
   background: rgba(18, 59, 47, 0.08);
   color: var(--green);
-  font-size: 8.5px;
+  font-size: 8px;
   font-weight: 700;
   letter-spacing: 0.2px;
 }
@@ -760,7 +765,7 @@ body.viewer-open { overflow: hidden; }
   -webkit-line-clamp: 2;
   word-break: break-all;
   color: var(--text);
-  font-size: 10px;
+  font-size: 9.5px;
   line-height: 1.35;
 }
 .rail-remove {
@@ -778,7 +783,7 @@ body.viewer-open { overflow: hidden; }
 }
 .rail-remove:active { background: rgba(18, 59, 47, 0.08); }
 @media (max-width: 380px) {
-  .minimized-rail { width: 98px; right: 12px; }
+  .minimized-rail { width: 78px; right: 10px; }
 }
 
 .media-chip { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }

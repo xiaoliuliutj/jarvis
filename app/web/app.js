@@ -948,6 +948,7 @@
     const items = readMinimizedFiles()
     const visible = !!state.token && items.length > 0
     el.minimizedShelf.classList.toggle('hidden', !visible)
+    if (el.messages) el.messages.classList.toggle('rail-open', visible)
     if (!visible) return
     if (el.minimizedCount) {
       el.minimizedCount.textContent = items.length > 99 ? '99+' : String(items.length)
