@@ -1029,14 +1029,16 @@ function buildServer() {
     try {
       const file = path.join(ROOT, 'userdata', principal.id, 'workspace', 'mood.json')
       const data = JSON.parse(fs.readFileSync(file, 'utf-8'))
+      const mood = Math.max(-2, Math.min(2, Number(data.mood) || 0))
       res.json({
         ok: true,
-        mood: Number(data.mood) || 0,
+        mood,
         state: String(data.state || ''),
+        special: String(data.special || ''),
         updatedAt: data.updatedAt || '',
       })
     } catch {
-      res.json({ ok: true, mood: 0, state: '平静' })
+      res.json({ ok: true, mood: 0, state: '平静', special: '' })
     }
   })
 
@@ -1341,9 +1343,12 @@ function setupWs(httpServer) {
       accountId: user.accountId,
       principalId: user.principalId,
     }))
-    if (principal && runningTurns.has(principal.id)) {
+    if (principal) {
       try {
-        ws.send(JSON.stringify({ type: 'turn_status', ...runningTurns.get(principal.id) }))
+        // 重连时明确同步一次运行状态：没有在跑的回合就发 done，
+        // 避免上一轮结束的 done 事件在断线时丢失，App 一直卡在「思考中」。
+        const status = runningTurns.get(principal.id)
+        ws.send(JSON.stringify({ type: 'turn_status', ...(status || { state: 'done' }) }))
       } catch {}
     }
     for (const key of [`${principal.id}:${clientId}`, `${principal.id}:${deviceId}`]) {
