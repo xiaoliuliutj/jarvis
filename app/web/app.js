@@ -891,7 +891,6 @@
     if (!viewerFile) return
     addMinimizedFile(viewerFile)
     closeFileViewer()
-    toast('已最小化到会话顶部喵～')
   }
 
   function quitViewerFile() {
