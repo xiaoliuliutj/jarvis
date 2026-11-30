@@ -143,7 +143,7 @@ function resolveChatModel({ principalId, principal }) {
  * @param {(event: object) => void} opts.emit
  * @returns {Promise<{text, cost, turns, isError, sessionId}>}
  */
-export async function runTurn({ principalId, prompt, displayText = null, userAttachments = [], sessionId = null, forceNew = false, source = 'chat', taskLabel = null, emit = () => {}, roleOverride = null }) {
+export async function runTurn({ principalId, prompt, displayText = null, userAttachments = [], sessionId = null, forceNew = false, source = 'chat', taskLabel = null, cronTag = false, emit = () => {}, roleOverride = null }) {
   const principal = buildEffectivePrincipal(principalId, roleOverride)
 
   return withPrincipalLock(principalId, async () => {
@@ -501,6 +501,8 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
         type: 'assistant',
         text,
         source,
+        // 固定时间的定时任务打标，空闲主动消息不打标
+        cronTag: source === 'cron' && !!cronTag,
         isError: !!result.isError,
         timestamp: new Date().toISOString(),
       })

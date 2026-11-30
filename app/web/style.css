@@ -417,6 +417,19 @@ body { overflow: hidden; }
 }
 .msg .meta { display: block; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
 .msg.user .meta { color: rgba(246, 244, 236, 0.6); }
+.msg-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 5px;
+  padding: 1px 7px;
+  border: 1px solid rgba(18, 59, 47, 0.14);
+  border-radius: 999px;
+  background: #f1eee4;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 16px;
+  letter-spacing: 0.2px;
+}
 
 .msg img.media {
   display: block;

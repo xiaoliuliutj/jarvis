@@ -110,6 +110,7 @@ function mapRow(r) {
       seq: r.seq,
       role: 'bot',
       text: r.text,
+      tag: r.cronTag ? 'cron' : '',
       ts: r.timestamp || '',
     }
   }

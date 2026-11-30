@@ -1821,7 +1821,7 @@
       const ts = msg.timestamp || new Date().toISOString()
       // 增量同步可能已经把同一条回复写进列表，这里再兜一层
       if (state.messages.some(m => messagesLookSame(m, { role: 'bot', text: msg.text, ts }))) return
-      appendMessage({ role: 'bot', text: msg.text, ts })
+      appendMessage({ role: 'bot', text: msg.text, ts, tag: msg.tag || '' })
       refreshContext()
       if (state.tab === 'chat' && document.visibilityState === 'visible') markReadSoon()
       else setUnread(state.unread + 1)
@@ -2720,6 +2720,14 @@
   function buildMessageEl(item) {
     const div = document.createElement('div')
     div.className = 'msg ' + (item.role === 'user' ? 'user' : item.role === 'system' ? 'system' : 'bot')
+
+    // 固定时间的定时任务：在气泡里加一个小标签；空闲主动消息没有 tag
+    if (item.role === 'bot' && item.tag === 'cron') {
+      const tag = document.createElement('span')
+      tag.className = 'msg-tag'
+      tag.textContent = '⏰ 定时任务'
+      div.appendChild(tag)
+    }
 
     if (item.text) {
       if (item.role === 'bot') {

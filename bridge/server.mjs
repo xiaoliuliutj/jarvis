@@ -223,13 +223,14 @@ function pickDeliveryAccount(principal) {
  * 主动消息（定时任务/日程提醒）优先投递 App；App 离线时排队，不自动转微信。
  * 微信回复仍由 sendReply 按原消息来源发送，不受这里影响。
  */
-async function sendToPrincipal(principal, text) {
+async function sendToPrincipal(principal, text, opts = {}) {
   const appDevice = pickAppDevice(principal)
   if (appDevice && adapters.app?.send) {
     try {
       await adapters.app.send(appDevice.deviceId, text, {
         accountId: 'default',
         principalId: principal.id,
+        tag: opts.tag || '',
       })
       return { sourceType: 'app', accountId: 'default', externalUserId: appDevice.deviceId }
     } catch (err) {
@@ -245,6 +246,7 @@ async function sendToPrincipal(principal, text) {
       await adapters.app.send(appAccount.externalUserId, text, {
         accountId: appAccount.accountId,
         principalId: principal.id,
+        tag: opts.tag || '',
       })
       return appAccount
     } catch (err) {
@@ -452,6 +454,8 @@ const cron = startCronManager({
     prompt: task.prompt,
     source: 'cron',
     taskLabel: task.id || '定时任务',
+    // 固定时间的任务打「定时任务」标；空闲主动消息不打标
+    cronTag: !task.schedule?.idleHours,
     emit: (event) => broadcast({
       ...event,
       sourceType: getPrimaryAccount(principal)?.sourceType,
@@ -466,7 +470,9 @@ const cron = startCronManager({
       return
     }
     // App 在线时优先发到 App，否则回退到微信等主账号
-    const account = await sendToPrincipal(principal, result.text)
+    const account = await sendToPrincipal(principal, result.text, {
+      tag: task.schedule?.idleHours ? '' : 'cron',
+    })
     if (!account) {
       logWarn('cron.no-account', '', { principalId: principal.id, taskId: task.id })
       return

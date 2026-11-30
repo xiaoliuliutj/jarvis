@@ -1538,6 +1538,7 @@ export async function send(externalUserId, text, opts = {}) {
     text: String(text),
     accountId: opts.accountId || 'default',
     principalId,
+    tag: opts.tag || '',
     timestamp: new Date().toISOString(),
   }, principalId)
 }
