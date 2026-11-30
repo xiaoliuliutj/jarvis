@@ -2751,12 +2751,55 @@
     }
 
     if (item.role !== 'system') {
+      const foot = document.createElement('div')
+      foot.className = 'msg-foot'
       const meta = document.createElement('span')
       meta.className = 'meta'
       meta.textContent = formatTime(item.ts)
-      div.appendChild(meta)
+      foot.appendChild(meta)
+      if (item.text) {
+        const copy = document.createElement('button')
+        copy.type = 'button'
+        copy.className = 'msg-copy'
+        copy.title = '复制这条消息'
+        copy.setAttribute('aria-label', '复制这条消息')
+        copy.textContent = '⧉'
+        copy.addEventListener('click', event => {
+          event.stopPropagation()
+          copyMessageText(item.text)
+        })
+        foot.appendChild(copy)
+      }
+      div.appendChild(foot)
     }
     return div
+  }
+
+  async function copyMessageText(text) {
+    const value = String(text || '')
+    if (!value) return
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value)
+        flash('已复制')
+        return
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = value
+      ta.setAttribute('readonly', '')
+      ta.style.position = 'fixed'
+      ta.style.left = '-9999px'
+      ta.style.top = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+      flash(ok ? '已复制' : '复制失败')
+    } catch {
+      flash('复制失败')
+    }
   }
 
   function buildAttachmentEl(att) {

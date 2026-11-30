@@ -385,6 +385,7 @@ body { overflow: hidden; }
 .empty-state { color: var(--muted); font-size: 13px; text-align: center; padding: 32px 12px; }
 
 .msg {
+  position: relative;
   max-width: 80%;
   padding: 8px 11px;
   border-radius: 12px;
@@ -417,6 +418,29 @@ body { overflow: hidden; }
 }
 .msg .meta { display: block; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
 .msg.user .meta { color: rgba(246, 244, 236, 0.6); }
+.msg-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 3px;
+}
+.msg-foot .meta { margin-top: 0; }
+.msg-copy {
+  flex: 0 0 auto;
+  padding: 1px 3px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.65;
+  cursor: pointer;
+}
+.msg-copy:active { opacity: 1; background: rgba(18, 59, 47, 0.08); }
+.msg.user .msg-copy { color: rgba(246, 244, 236, 0.65); }
+.msg.user .msg-copy:active { background: rgba(255, 255, 255, 0.14); }
 .msg-tag {
   display: inline-flex;
   align-items: center;
