@@ -957,7 +957,7 @@
     if (after.length === before.length) return
     writeMinimizedFiles(after)
     renderMinimizedShelf()
-    if (!opts.silent) toast('已经移除喵')
+    if (!opts.silent) flash('已从文件架移除')
   }
 
   function renderMinimizedShelf() {
