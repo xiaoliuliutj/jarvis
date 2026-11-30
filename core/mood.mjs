@@ -153,7 +153,7 @@ function computeDelta(mood, text) {
   return mood.mood > 0 ? -0.15 : 0.15
 }
 
-function moodLine(mood, now) {
+function moodLine(mood, now, { isChat = true } = {}) {
   const value = Number(mood.mood) || 0
   const parts = [
     `mood=${value >= 0 ? '+' : ''}${value.toFixed(1)}（范围-2~+2）`,
@@ -163,7 +163,10 @@ function moodLine(mood, now) {
   if (mood.nightInterruptions > 0) {
     parts.push(`夜间被打断${mood.nightInterruptions}次`)
   }
-  return `【内部心情状态｜只用于语气，不要向用户播报数值】${parts.join('｜')}\n`
+  const scope = isChat
+    ? '只用于语气'
+    : '定时任务同样要遵守，只用于语气，不要机械套用固定模板'
+  return `【内部心情状态｜${scope}，不要向用户播报数值】${parts.join('｜')}\n`
 }
 
 /**
@@ -203,7 +206,7 @@ export function prepareMood(principalId, { text = '', isChat = true, now = new D
   }
 
   if (dirty) writeMood(principalId, mood)
-  return { mood, line: moodLine(mood, now) }
+  return { mood, line: moodLine(mood, now, { isChat }) }
 }
 
 /**
