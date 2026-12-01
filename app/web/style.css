@@ -486,6 +486,40 @@ body { overflow: hidden; }
   background: rgba(18, 59, 47, 0.08);
   opacity: 1;
 }
+.feedback-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 2px 12px;
+}
+.feedback-tag {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.feedback-tag.active {
+  border-color: var(--green);
+  background: rgba(18, 59, 47, 0.08);
+  color: var(--green);
+}
+.feedback-note {
+  display: block;
+  width: 100%;
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.feedback-note::placeholder { color: var(--muted); }
 
 /* ── markdown ─────────────────────────────────────────────────────────── */
 .msg .md { white-space: normal; overflow-wrap: anywhere; }

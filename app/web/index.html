@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123b2f" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.png" />
-  <link rel="stylesheet" href="/style.css?v=99" />
+  <link rel="stylesheet" href="/style.css?v=100" />
   <title>Jarvis</title>
 </head>
 <body>
@@ -294,6 +294,17 @@
   </div>
 
 
+  <div id="imageFeedbackSheet" class="sheet hidden">
+    <div id="imageFeedbackBackdrop" class="sheet-backdrop"></div>
+    <div class="sheet-panel">
+      <div id="imageFeedbackTitle" class="file-exit-title">这张哪里好？</div>
+      <div id="imageFeedbackTags" class="feedback-tags"></div>
+      <textarea id="imageFeedbackNote" class="feedback-note" rows="2" placeholder="再补一句（可选），比如“眼睛画得好”“背景太乱”"></textarea>
+      <button id="imageFeedbackSave" class="primary-btn">保存反馈</button>
+      <button id="imageFeedbackSkip" class="sheet-cancel">不写原因，直接记录</button>
+    </div>
+  </div>
+
   <div id="login" class="setup hidden">
     <div class="setup-card">
       <h1>登录 Jarvis</h1>
@@ -457,6 +468,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=109"></script>
+  <script src="/app.js?v=110"></script>
 </body>
 </html>

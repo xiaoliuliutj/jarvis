@@ -121,6 +121,13 @@
     fileViewerDownload: $('fileViewerDownload'),
     fileViewerMinimize: $('fileViewerMinimize'),
     fileViewerClose: $('fileViewerClose'),
+    imageFeedbackSheet: $('imageFeedbackSheet'),
+    imageFeedbackBackdrop: $('imageFeedbackBackdrop'),
+    imageFeedbackTitle: $('imageFeedbackTitle'),
+    imageFeedbackTags: $('imageFeedbackTags'),
+    imageFeedbackNote: $('imageFeedbackNote'),
+    imageFeedbackSave: $('imageFeedbackSave'),
+    imageFeedbackSkip: $('imageFeedbackSkip'),
     minimizedShelf: $('minimizedShelf'),
     minimizedToggle: $('minimizedToggle'),
     minimizedCount: $('minimizedCount'),
@@ -686,6 +693,8 @@
   let viewerFile = null
   let viewerRenderToken = 0
   let minimizedShelfCollapsed = false
+  let pendingImageFeedback = null
+  const IMAGE_FEEDBACK_TAGS = ['风格', '构图', '配色', '人物', '细节', '文字', '氛围']
 
   function fileExt(name) {
     const parts = String(name || '').split('.')
@@ -2837,26 +2846,66 @@
       button.textContent = icon
       button.title = label
       button.setAttribute('aria-label', label)
-      button.addEventListener('click', async event => {
+      button.addEventListener('click', event => {
         event.stopPropagation()
-        try {
-          await api('/api/v1/image-feedback', {
-            method: 'POST',
-            body: { fileId: fileId || '', name: name || '', rating },
-          })
-          for (const btn of bar.querySelectorAll('.image-feedback-btn')) {
-            btn.classList.toggle('active', btn.dataset.rating === rating)
-          }
-          flash(rating === 'like' ? '已点赞，记下了喵' : '已点踩，下次避开')
-        } catch {
-          flash('反馈没保存上喵')
-        }
+        openImageFeedback(fileId, name, rating, bar)
       })
       return button
     }
     bar.appendChild(makeButton('like', '👍', '这张画得很好，记下来'))
     bar.appendChild(makeButton('dislike', '👎', '不喜欢这张，下次避开'))
     return bar
+  }
+
+  function openImageFeedback(fileId, name, rating, bar) {
+    if (!el.imageFeedbackSheet) return
+    pendingImageFeedback = { fileId: fileId || '', name: name || '', rating, bar }
+    el.imageFeedbackTitle.textContent = rating === 'like' ? '这张哪里好？' : '这张哪里不喜欢？'
+    el.imageFeedbackNote.value = ''
+    el.imageFeedbackTags.textContent = ''
+    for (const label of IMAGE_FEEDBACK_TAGS) {
+      const chip = document.createElement('button')
+      chip.type = 'button'
+      chip.className = 'feedback-tag'
+      chip.dataset.tag = label
+      chip.textContent = label
+      chip.addEventListener('click', () => chip.classList.toggle('active'))
+      el.imageFeedbackTags.appendChild(chip)
+    }
+    el.imageFeedbackSheet.classList.remove('hidden')
+  }
+
+  function closeImageFeedback() {
+    if (el.imageFeedbackSheet) el.imageFeedbackSheet.classList.add('hidden')
+    pendingImageFeedback = null
+  }
+
+  async function submitImageFeedback(withReason = true) {
+    const pending = pendingImageFeedback
+    if (!pending) return
+    const tags = withReason
+      ? [...(el.imageFeedbackTags?.querySelectorAll('.feedback-tag.active') || [])].map(chip => chip.dataset.tag)
+      : []
+    const note = withReason ? String(el.imageFeedbackNote?.value || '').trim().slice(0, 200) : ''
+    try {
+      await api('/api/v1/image-feedback', {
+        method: 'POST',
+        body: {
+          fileId: pending.fileId,
+          name: pending.name,
+          rating: pending.rating,
+          tags,
+          note,
+        },
+      })
+      for (const btn of pending.bar.querySelectorAll('.image-feedback-btn')) {
+        btn.classList.toggle('active', btn.dataset.rating === pending.rating)
+      }
+      flash(pending.rating === 'like' ? '已记下喜欢的点喵' : '已记下不喜欢的点喵')
+    } catch {
+      flash('反馈没保存上喵')
+    }
+    closeImageFeedback()
   }
 
   function bindNativeFileLink(link, name, url, id, kind, size) {
@@ -3511,6 +3560,9 @@
   if (el.fileViewerDownload) el.fileViewerDownload.addEventListener('click', downloadViewerFile)
   if (el.fileViewerSystem) el.fileViewerSystem.addEventListener('click', openViewerSystem)
   if (el.fileViewerMinimize) el.fileViewerMinimize.addEventListener('click', minimizeViewerFile)
+  if (el.imageFeedbackSave) el.imageFeedbackSave.addEventListener('click', () => submitImageFeedback(true))
+  if (el.imageFeedbackSkip) el.imageFeedbackSkip.addEventListener('click', () => submitImageFeedback(false))
+  if (el.imageFeedbackBackdrop) el.imageFeedbackBackdrop.addEventListener('click', closeImageFeedback)
   if (el.minimizedToggle) {
     el.minimizedToggle.addEventListener('click', () => {
       minimizedShelfCollapsed = !minimizedShelfCollapsed

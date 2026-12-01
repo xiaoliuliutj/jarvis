@@ -62,7 +62,7 @@ const TOOL_HINT_ABSTRACT = `
 
 const TOOL_HINT_IMAGE_GEN = `
 - 正式插图、需要图生图编辑时，用 image_gen。
-- 生成前先读 \`workspace/image-feedback.json\`（如果存在）：主人点赞过的风格/构图多保留，点踩过的避免重复；反馈按图片名对应，必要时用 Read 看一眼原图。
+- 生成前先读 \`workspace/image-feedback.json\`（如果存在）：每条反馈有点赞/点踩、偏好标签和备注；喜欢的风格/构图多保留，点踩过的避免重复；按图片名对应，必要时用 Read 看一眼原图。
 `
 
 const TOOL_HINT_DIAGRAM = `

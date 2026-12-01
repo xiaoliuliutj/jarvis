@@ -766,10 +766,15 @@ function buildServer() {
     if (!['like', 'dislike'].includes(rating)) {
       return res.status(400).json({ ok: false, error: 'rating 必须是 like 或 dislike' })
     }
+    const tags = Array.isArray(req.body?.tags)
+      ? req.body.tags.map(tag => String(tag || '').slice(0, 20)).filter(Boolean).slice(0, 8)
+      : []
     const record = {
       name: String(req.body?.name || '').slice(0, 120),
       fileId: String(req.body?.fileId || '').slice(0, 80),
       rating,
+      tags,
+      note: String(req.body?.note || '').slice(0, 200),
       ts: new Date().toISOString(),
     }
     try {
