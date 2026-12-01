@@ -2747,7 +2747,7 @@
     }
 
     if (item.file) {
-      div.appendChild(buildFileEl(item.file))
+      div.appendChild(buildFileEl(item.file, item.role === 'bot'))
     }
 
     if (item.role !== 'system') {
@@ -2812,7 +2812,7 @@
     return buildMediaEl({ name: att.fileName || att.name, url, kind, size: att.size })
   }
 
-  function buildFileEl(file) {
+  function buildFileEl(file, allowFeedback = false) {
     const url = file.url
       ? absUrl(file.url)
       : (file.id ? `${state.url}/api/file/${encodeURIComponent(file.id)}?token=${encodeURIComponent(state.token)}` : '')
@@ -2822,7 +2822,41 @@
       url,
       kind: file.kind || (file.isImage ? 'image' : 'file'),
       size: file.size,
+      allowFeedback,
     })
+  }
+
+  function buildImageFeedback(fileId, name) {
+    const bar = document.createElement('div')
+    bar.className = 'image-feedback'
+    const makeButton = (rating, icon, label) => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'image-feedback-btn'
+      button.dataset.rating = rating
+      button.textContent = icon
+      button.title = label
+      button.setAttribute('aria-label', label)
+      button.addEventListener('click', async event => {
+        event.stopPropagation()
+        try {
+          await api('/api/v1/image-feedback', {
+            method: 'POST',
+            body: { fileId: fileId || '', name: name || '', rating },
+          })
+          for (const btn of bar.querySelectorAll('.image-feedback-btn')) {
+            btn.classList.toggle('active', btn.dataset.rating === rating)
+          }
+          flash(rating === 'like' ? '已点赞，记下了喵' : '已点踩，下次避开')
+        } catch {
+          flash('反馈没保存上喵')
+        }
+      })
+      return button
+    }
+    bar.appendChild(makeButton('like', '👍', '这张画得很好，记下来'))
+    bar.appendChild(makeButton('dislike', '👎', '不喜欢这张，下次避开'))
+    return bar
   }
 
   function bindNativeFileLink(link, name, url, id, kind, size) {
@@ -2880,7 +2914,7 @@
     return map[ext] || { label: (ext || 'FILE').slice(0, 4).toUpperCase(), cls: 'generic', type: '文件' }
   }
 
-  function buildMediaEl({ id, name, url, kind, size }) {
+  function buildMediaEl({ id, name, url, kind, size, allowFeedback }) {
     const wrap = document.createElement('div')
     if (kind === 'image') {
       const img = document.createElement('img')
@@ -2889,6 +2923,7 @@
       img.alt = name || '图片'
       img.addEventListener('click', () => openImageViewer(url, name || '图片'))
       wrap.appendChild(img)
+      if (allowFeedback) wrap.appendChild(buildImageFeedback(id, name))
       return wrap
     }
     if (kind === 'video') {

@@ -759,6 +759,37 @@ function buildServer() {
     }
   }))
 
+  // 图片消息点赞/点踩：记录对生成图的反馈，供后续绘图参考
+  app.post('/api/v1/image-feedback', auth, asyncRoute(async (req, res) => {
+    const { principal } = appPrincipalFor(req)
+    const rating = String(req.body?.rating || '')
+    if (!['like', 'dislike'].includes(rating)) {
+      return res.status(400).json({ ok: false, error: 'rating 必须是 like 或 dislike' })
+    }
+    const record = {
+      name: String(req.body?.name || '').slice(0, 120),
+      fileId: String(req.body?.fileId || '').slice(0, 80),
+      rating,
+      ts: new Date().toISOString(),
+    }
+    try {
+      const dir = path.join(ROOT, 'userdata', principal.id, 'workspace')
+      fs.mkdirSync(dir, { recursive: true })
+      const file = path.join(dir, 'image-feedback.json')
+      let list = []
+      try {
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+        if (Array.isArray(parsed)) list = parsed
+      } catch {}
+      list.push(record)
+      fs.writeFileSync(file, JSON.stringify(list.slice(-200), null, 2), 'utf8')
+      res.json({ ok: true, count: list.length })
+    } catch (err) {
+      logError('app.image.feedback.fail', err.message, { principalId: principal.id })
+      res.status(500).json({ ok: false, error: '保存反馈失败' })
+    }
+  }))
+
   // ── v1：App 管理台 ────────────────────────────────────────────────────────
 
   app.get('/api/v1/me', auth, (req, res) => {

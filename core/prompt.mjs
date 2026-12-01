@@ -62,6 +62,14 @@ const TOOL_HINT_ABSTRACT = `
 
 const TOOL_HINT_IMAGE_GEN = `
 - 正式插图、需要图生图编辑时，用 image_gen。
+- 生成前先读 \`workspace/image-feedback.json\`（如果存在）：主人点赞过的风格/构图多保留，点踩过的避免重复；反馈按图片名对应，必要时用 Read 看一眼原图。
+`
+
+const TOOL_HINT_DIAGRAM = `
+### 结构图
+- 用户问流程、链路、架构类问题时，如果适合图示，除了文字回答，用 Bash 调 \`node E:/Jarvis/scripts/render-arch-diagram.mjs <spec.json> <out.png>\` 生成结构图，把图片写进发件箱发回。
+- spec 格式见脚本头部注释：groups 从左到右排、nodes 归组、edges 连线；节点标签尽量短。
+- 克制使用：3-6 个分组、每组 1-4 个节点；简单问题不要硬画图。
 `
 
 const TOOL_HINT_KEYBOARD = `
@@ -93,6 +101,7 @@ function buildToolHint(profile = 'full') {
     parts.push(TOOL_HINT_MANAGE, TOOL_HINT_PERSONA)
   }
   parts.push(TOOL_HINT_CRON, TOOL_HINT_SCHEDULE)
+  if (profile !== 'cron') parts.push(TOOL_HINT_DIAGRAM)
   if (profile === 'full') {
     parts.push(TOOL_HINT_RESTART)
     parts.push(TOOL_HINT_ABSTRACT + TOOL_HINT_IMAGE_GEN)
