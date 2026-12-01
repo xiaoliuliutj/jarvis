@@ -891,7 +891,10 @@
     const bridge = notifyBridge()
     try {
       if (bridge && typeof bridge.downloadFile === 'function') {
-        bridge.downloadFile(url, name)
+        const ok = bridge.downloadFile(url, name)
+        flash(ok
+          ? `已开始下载，文件在手机「下载」文件夹：${name}`
+          : '下载没有启动，检查网络或存储权限喵')
         return
       }
       const link = document.createElement('a')
