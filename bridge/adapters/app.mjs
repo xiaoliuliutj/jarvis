@@ -726,6 +726,8 @@ function buildServer() {
     try {
       if (!fs.existsSync(item.filePath)) return res.status(410).json({ ok: false, error: '文件已清理' })
       res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(item.fileName)}`)
+      // 文件 id 对应内容不变，允许手机端长期缓存，重复查看不再走网络
+      res.setHeader('Cache-Control', 'private, max-age=31536000, immutable')
       res.sendFile(item.filePath)
     } catch (err) {
       logError('app.file.fail', err.message, { fileId: req.params.id })
@@ -1059,6 +1061,7 @@ function buildServer() {
     }
     res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(item.fileName)}`)
     res.type(item.mime)
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable')
     res.sendFile(item.filePath)
   })
 
