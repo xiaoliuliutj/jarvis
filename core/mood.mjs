@@ -134,24 +134,8 @@ function settleWakeup(mood, now) {
   return true
 }
 
-function computeDelta(mood, text) {
-  const value = String(text || '').trim()
-  if (!value) return -0.1
-  if (/(滚|废物|闭嘴)/.test(value)) return -1.2
-  // 主人逗猫/闹腾：不是真凶，但猫娘会有点小情绪，幅度比普通闲聊大
-  if (/(叫醒|踹|抢.*床|不许睡|吵|闹|坏|哼|逗你|哈气)/.test(value)) {
-    return mood.mood > 0 ? -0.6 : -0.5
-  }
-  if (/(凶|烦死|好烦|笨|蠢|不满|失望|生气|太慢|快点|别废话|没用|讨厌)/.test(value)) {
-    return mood.mood > 0 ? -0.9 : -0.6
-  }
-  if (/(谢谢|感谢|辛苦|夸奖|厉害|棒|聪明|可爱|乖|爱你|抱抱|摸摸|喜欢你|做得好|不错|太棒|优秀|牛|好看)/.test(value)) {
-    return mood.mood < 0 ? 0.9 : 1.2
-  }
-  // 没有明显刺激时，向 0 自然回落
-  if (Math.abs(mood.mood) < 0.2) return 0
-  return mood.mood > 0 ? -0.15 : 0.15
-}
+// 心情变化不再由关键词规则计算：改由 mood-judge 在回合结束后用模型判定，
+// 通过 applyMoodDelta 异步写回。prepareMood 只负责系统结算（睡眠/打断/漂移）。
 
 function moodLine(mood, now, { isChat = true } = {}) {
   const value = Number(mood.mood) || 0
@@ -188,11 +172,7 @@ export function prepareMood(principalId, { text = '', isChat = true, now = new D
       dirty = true
     }
 
-    const delta = computeDelta(mood, text)
-    if (delta) {
-      mood.mood = clamp((Number(mood.mood) || 0) + delta)
-      dirty = true
-    }
+    // 心情变化由 LLM 结算器（mood-judge）异步写入，不在本函数里按关键词改分。
 
     if (mood.grumpyUntil && Date.parse(mood.grumpyUntil) <= now.getTime()) {
       mood.grumpyUntil = null
@@ -207,6 +187,30 @@ export function prepareMood(principalId, { text = '', isChat = true, now = new D
 
   if (dirty) writeMood(principalId, mood)
   return { mood, line: moodLine(mood, now, { isChat }) }
+}
+
+// 供 mood-judge 异步写回：串行化，避免连续回合并发覆盖。
+let moodDeltaQueue = Promise.resolve()
+
+export function applyMoodDelta(principalId, delta, reason = '') {
+  const value = Number(delta)
+  if (!Number.isFinite(value) || value === 0) return moodDeltaQueue
+  moodDeltaQueue = moodDeltaQueue
+    .catch(() => {})
+    .then(() => {
+      const mood = readMood(principalId)
+      mood.mood = clamp((Number(mood.mood) || 0) + value)
+      applyState(mood, new Date())
+      mood.lastJudge = {
+        delta: value,
+        reason: String(reason || '').slice(0, 40),
+        at: new Date().toISOString(),
+      }
+      mood.updatedAt = new Date().toISOString()
+      writeMood(principalId, mood)
+    })
+    .catch(() => {})
+  return moodDeltaQueue
 }
 
 /**
