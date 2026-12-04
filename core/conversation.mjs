@@ -380,6 +380,8 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
         authMode,
         agentEnv,
         cwd: workspace,
+        displayText,
+        source,
         resumeSessionId: rotateAgent ? null : (agentSessionId || null),
         systemPrompt,
         mcpServers,

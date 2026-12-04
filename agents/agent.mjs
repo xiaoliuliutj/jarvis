@@ -39,6 +39,24 @@ export const permissionModes = [
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const MEMORY_TRIGGER_RE = /记住|记一下|别忘了|记录一下|remember\s+that|make\s+a\s+note/i
 const SIGNAL_FILE = path.join(import.meta.dirname, 'tools', '_reload.signal')
+// 内部拼接在用户消息前面的系统行：当前时间 / 心情 / 最近 cron 结果 / 定时任务标记。
+// 自动记忆兜底绝不能把这些内容写进长期记忆。
+const INTERNAL_PROMPT_LINE_RE = /^【(?:当前时间|内部心情状态|最近的定时任务结果|定时任务)[^】]*】/
+
+/**
+ * 计算自动记忆兜底要保存的文本：优先用用户实际发送的文本，读不到时从完整
+ * agent prompt 里剔除内部前缀行。定时任务不参与自动记忆兜底（由调用方保证）。
+ */
+export function resolveMemoryFallbackText(prompt, displayText = null) {
+  // displayText 为 null/undefined 表示调用方没提供（退回 prompt 并剥内部行）；
+  // 传了空串表示这条聊天本来就没有文字，此时不应拿附件预览等 prompt 内容去猜“记住”。
+  const raw = (displayText === null || displayText === undefined) ? prompt : displayText
+  return String(raw || '')
+    .split('\n')
+    .filter(line => !INTERNAL_PROMPT_LINE_RE.test(line.trim()))
+    .join('\n')
+    .trim()
+}
 
 /**
  * SDK 会把整段 system prompt 都算进 system_prompt；
@@ -133,6 +151,8 @@ export function buildInjectedEnv({
  * @param {Function} options.canUseTool        由 core/permissions 生成的权限回调
  * @param {{append: Function}} options.memory  记忆写入回调（按 principal）
  * @param {Function} options.reloadMcpServers  工具热加载回调
+ * @param {string|null} options.displayText    用户实际发送的文本（不含内部前缀），用于自动记忆兜底
+ * @param {string} options.source              回合来源：chat / app / cron 等
  */
 export async function* run(prompt, options = {}) {
   const {
@@ -151,6 +171,8 @@ export async function* run(prompt, options = {}) {
     memory,
     reloadMcpServers,
     contextHints = {},
+    displayText = null,
+    source = 'chat',
   } = options
 
   if (!apiKey) {
@@ -288,8 +310,11 @@ export async function* run(prompt, options = {}) {
           yield { type: 'memory', action: 'file_op', entry }
         }
 
-        if (MEMORY_TRIGGER_RE.test(prompt) && !memoryMatches.length && memory?.append) {
-          const entry = memory.append({ content: `用户要求记住：${prompt.slice(0, 200)}`, type: 'fact', refs: [] })
+        // 自动记忆兜底：只针对用户聊天文本，且不能把内部时间/心情/cron 提示词写进长期记忆。
+        // 定时任务 prompt 里常有“别忘了”等字样，绝不能触发自动记忆。
+        const memoryFallbackText = source === 'cron' ? '' : resolveMemoryFallbackText(prompt, displayText)
+        if (memoryFallbackText && MEMORY_TRIGGER_RE.test(memoryFallbackText) && !memoryMatches.length && memory?.append) {
+          const entry = memory.append({ content: `用户要求记住：${memoryFallbackText.slice(0, 200)}`, type: 'fact', refs: [] })
           yield { type: 'memory', action: 'append', entry }
         }
 
