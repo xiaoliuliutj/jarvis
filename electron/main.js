@@ -300,6 +300,8 @@ ipcMain.handle('send-message', async (event, { prompt, sessionId }) => {
   return withMainTurn(() => core.conversation.runTurn({
     principalId: PC_MAIN_ID,
     prompt,
+    // PC 主会话也把用户原文传下去：自动记忆兜底只认它，避免把内部时间/心情/cron 行写进长期记忆。
+    displayText: prompt,
     sessionId: sessionId || null,
     emit: (ev) => {
       if (ev.type === 'text') event.sender.send('stream-text', ev)

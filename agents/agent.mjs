@@ -39,23 +39,16 @@ export const permissionModes = [
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const MEMORY_TRIGGER_RE = /记住|记一下|别忘了|记录一下|remember\s+that|make\s+a\s+note/i
 const SIGNAL_FILE = path.join(import.meta.dirname, 'tools', '_reload.signal')
-// 内部拼接在用户消息前面的系统行：当前时间 / 心情 / 最近 cron 结果 / 定时任务标记。
-// 自动记忆兜底绝不能把这些内容写进长期记忆。
-const INTERNAL_PROMPT_LINE_RE = /^【(?:当前时间|内部心情状态|最近的定时任务结果|定时任务)[^】]*】/
 
 /**
- * 计算自动记忆兜底要保存的文本：优先用用户实际发送的文本，读不到时从完整
- * agent prompt 里剔除内部前缀行。定时任务不参与自动记忆兜底（由调用方保证）。
+ * 计算自动记忆兜底要保存的文本：只认用户实际发送的文本（displayText）。
+ * 绝不回退到 agent prompt —— prompt 里拼了时间/心情/最近 cron 结果/压缩交接，
+ * 且 cron 正文本身就可能含「别忘了」，行级过滤容易漏，宁可不记也不污染长期记忆。
+ * 定时任务不参与自动记忆兜底（由调用方保证）。
  */
-export function resolveMemoryFallbackText(prompt, displayText = null) {
-  // displayText 为 null/undefined 表示调用方没提供（退回 prompt 并剥内部行）；
-  // 传了空串表示这条聊天本来就没有文字，此时不应拿附件预览等 prompt 内容去猜“记住”。
-  const raw = (displayText === null || displayText === undefined) ? prompt : displayText
-  return String(raw || '')
-    .split('\n')
-    .filter(line => !INTERNAL_PROMPT_LINE_RE.test(line.trim()))
-    .join('\n')
-    .trim()
+export function resolveMemoryFallbackText(_prompt, displayText = null) {
+  if (displayText === null || displayText === undefined) return ''
+  return String(displayText).trim()
 }
 
 /**
@@ -293,9 +286,13 @@ export async function* run(prompt, options = {}) {
 
         // [MEMORY:type:content] → 当前用户长期记忆
         const memoryMatches = [...text.matchAll(/\[MEMORY:(\w+):([^\]]+)\]/g)]
-        for (const [, mType, mContent] of memoryMatches) {
+        for (const [, rawType, rawContent] of memoryMatches) {
           if (!memory?.append) continue
-          const entry = memory.append({ content: mContent.trim(), type: mType, refs: [] })
+          const mType = rawType.trim()
+          const mContent = rawContent.trim()
+          // 模型偶尔会把格式模板原样输出成 [MEMORY:type:content]，不当记忆存。
+          if (!mContent || (mType === 'type' && mContent === 'content')) continue
+          const entry = memory.append({ content: mContent, type: mType, refs: [] })
           yield { type: 'memory', action: 'append', entry }
         }
 
