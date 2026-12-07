@@ -285,10 +285,11 @@ export async function* run(prompt, options = {}) {
         const text = msg.result || collectedText
 
         // [MEMORY:type:content] → 当前用户长期记忆
-        const memoryMatches = [...text.matchAll(/\[MEMORY:(\w+):([^\]]+)\]/g)]
+        // 大小写不敏感：模型偶尔会写成 [Memory:preference:...]，之前漏存了一批记忆。
+        const memoryMatches = [...text.matchAll(/\[MEMORY:(\w+):([^\]]+)\]/gi)]
         for (const [, rawType, rawContent] of memoryMatches) {
           if (!memory?.append) continue
-          const mType = rawType.trim()
+          const mType = rawType.trim().toLowerCase()
           const mContent = rawContent.trim()
           // 模型偶尔会把格式模板原样输出成 [MEMORY:type:content]，不当记忆存。
           if (!mContent || (mType === 'type' && mContent === 'content')) continue
