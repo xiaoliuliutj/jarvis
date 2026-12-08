@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Jarvis Browser Control</title>
+  <style>
+    body { width: 300px; padding: 14px; font-family: system-ui, "Segoe UI", sans-serif; background: #0c1410; color: #e8f0ea; }
+    h1 { font-size: 15px; margin: 0 0 10px; }
+    .row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #1e2b23; font-size: 12.5px; }
+    .label { color: #8fa295; }
+    .state { font-weight: 600; }
+    .state.connected { color: #5dd39e; }
+    .state.disconnected, .state.error { color: #e07a5f; }
+    button { width: 100%; margin-top: 12px; padding: 8px; border: 1px solid #2e4436; border-radius: 8px; background: #14211a; color: #cfe3d5; cursor: pointer; }
+    button:hover { background: #1b2d22; }
+    #detail { font-size: 11px; color: #7d9187; margin-top: 8px; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <h1>Jarvis 浏览器控制</h1>
+  <div class="row"><span class="label">连接状态</span><span id="status" class="state">查询中…</span></div>
+  <div class="row"><span class="label">本地服务</span><span class="label">ws://127.0.0.1:9377</span></div>
+  <div id="detail"></div>
+  <button id="reconnect">重新连接</button>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Jarvis Browser Control",
+  "version": "0.1.0",
+  "description": "本地浏览器控制通道：供 Jarvis 通过本地服务连接 Edge 并执行页面操作",
+  "permissions": ["tabs", "scripting", "activeTab", "webNavigation", "storage", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Jarvis Browser Control"
+  }
+}
