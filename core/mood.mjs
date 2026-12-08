@@ -41,7 +41,7 @@ function hashRand(key) {
  *   - 起床：07:00 ~ 08:00 之间随机（由当天日期决定）
  * 23:00-24:00 不算睡眠（还没到入睡点，属于困倦时间）。
  */
-function sleepWindow(now) {
+export function sleepWindow(now) {
   const d = new Date(now)
   d.setHours(0, 0, 0, 0)
   const prev = new Date(d)

@@ -9,10 +9,17 @@
 
 import { listPrincipals } from './principals.mjs'
 import { readCrons } from './user-store.mjs'
+import { sleepWindow } from './mood.mjs'
 
 export function matchesNow(schedule, now = new Date()) {
   if (!schedule) return false
   if (schedule.idleHours !== undefined) return false   // 空闲触发任务不走固定时间匹配
+  // 每日随机时刻：入睡点（00:00-01:00 按日期随机）/ 起床点（07:00-08:00 按日期随机）
+  if (schedule.dailyRandom === 'sleep-start' || schedule.dailyRandom === 'wake') {
+    const { start, wake } = sleepWindow(now)
+    const target = new Date(schedule.dailyRandom === 'sleep-start' ? start : wake)
+    return now.getHours() === target.getHours() && now.getMinutes() === target.getMinutes()
+  }
   if (schedule.hour !== undefined && schedule.hour !== now.getHours()) return false
   if (schedule.minute !== undefined && schedule.minute !== now.getMinutes()) return false
   if (schedule.dayOfWeek !== undefined) {
