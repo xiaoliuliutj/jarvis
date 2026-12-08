@@ -7,19 +7,26 @@
  * - main cron 在 Electron 启动；用户 cron 在 Bridge 启动
  */
 
+import fs from 'fs'
+import path from 'path'
 import { listPrincipals } from './principals.mjs'
 import { readCrons } from './user-store.mjs'
 import { sleepWindow } from './mood.mjs'
+import { principalDir, ensureDir } from './paths.mjs'
 
 export function matchesNow(schedule, now = new Date()) {
   if (!schedule) return false
   if (schedule.idleHours !== undefined) return false   // 空闲触发任务不走固定时间匹配
   // 每日随机时刻：入睡点（00:00-01:00 按日期随机）/ 起床点（07:00-08:00 按日期随机）
-  if (schedule.dailyRandom === 'sleep-start' || schedule.dailyRandom === 'wake') {
+  if (schedule.dailyRandom !== undefined) {
+    if (schedule.dailyRandom !== 'sleep-start' && schedule.dailyRandom !== 'wake') return false
     const { start, wake } = sleepWindow(now)
     const target = new Date(schedule.dailyRandom === 'sleep-start' ? start : wake)
     return now.getHours() === target.getHours() && now.getMinutes() === target.getMinutes()
   }
+  // 没有任何已知时间字段的 schedule 不能当成"每分钟都触发"（旧代码在这里会误触发）
+  const hasFixedField = schedule.hour !== undefined || schedule.minute !== undefined || schedule.dayOfWeek !== undefined
+  if (!hasFixedField) return false
   if (schedule.hour !== undefined && schedule.hour !== now.getHours()) return false
   if (schedule.minute !== undefined && schedule.minute !== now.getMinutes()) return false
   if (schedule.dayOfWeek !== undefined) {
@@ -27,6 +34,33 @@ export function matchesNow(schedule, now = new Date()) {
     if (!days.includes(now.getDay())) return false
   }
   return true
+}
+
+/**
+ * 跨进程去重：同一 principal/task 在同一分钟内只允许触发一次。
+ * Bridge 热重启时新旧调度器可能短暂并存；用 'wx' 原子创建标记文件抢占，
+ * 避免睡前消息、起床问候这类任务在同一分钟重复发送。
+ * 标记写入异常时不阻断任务（宁可重复也不漏跑）。
+ */
+export function claimMinuteSlot(principalId, taskId, minuteKey) {
+  try {
+    const dir = path.join(principalDir(principalId), 'cron-fired')
+    ensureDir(dir)
+    const safeId = String(taskId || 'task').replace(/[^\w.-]/g, '_')
+    const marker = path.join(dir, `${safeId}.${minuteKey}`)
+    fs.writeFileSync(marker, new Date().toISOString(), { flag: 'wx' })
+    const cutoff = Date.now() - 2 * 86400_000
+    for (const name of fs.readdirSync(dir)) {
+      const full = path.join(dir, name)
+      try {
+        if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full)
+      } catch {}
+    }
+    return true
+  } catch (err) {
+    if (err && err.code === 'EEXIST') return false
+    return true
+  }
 }
 
 /**
@@ -119,6 +153,7 @@ export function startCronManager({
         } else {
           if (!matchesNow(task.schedule, now)) continue
           if (fired.has(key)) continue
+          if (!claimMinuteSlot(principal.id, task.id, minuteKey)) continue
           fired.add(key)
           due = true
         }
