@@ -3606,6 +3606,32 @@
     el.fileInput.click()
   }
 
+  // 开始上传一个附件；失败时保留卡片（可随下次发送自动重试），不再静默移除
+  function startAttachmentUpload(placeholder) {
+    placeholder.uploading = true
+    placeholder.failed = false
+    placeholder.error = ''
+    renderAttachments()
+    placeholder.uploadPromise = uploadFile(placeholder.file)
+      .then(uploaded => {
+        uploaded.previewUrl = placeholder.previewUrl
+        uploaded.uploading = false
+        const index = state.attachments.indexOf(placeholder)
+        if (index >= 0) state.attachments[index] = uploaded
+        renderAttachments()
+        return uploaded
+      })
+      .catch(err => {
+        placeholder.uploading = false
+        placeholder.failed = true
+        placeholder.error = err.message
+        renderAttachments()
+        toast(`「${placeholder.fileName}」上传失败：${err.message}`)
+        return null
+      })
+    return placeholder.uploadPromise
+  }
+
   el.fileInput.addEventListener('change', async () => {
     const files = Array.from(el.fileInput.files || [])
     el.fileInput.value = ''
@@ -3635,26 +3661,11 @@
     }
     renderAttachments()
     for (const placeholder of pending) {
-      placeholder.uploadPromise = uploadFile(placeholder.file)
-        .then(uploaded => {
-          uploaded.previewUrl = placeholder.previewUrl
-          uploaded.uploading = false
-          const index = state.attachments.indexOf(placeholder)
-          if (index >= 0) state.attachments[index] = uploaded
-          renderAttachments()
-          return uploaded
-        })
-        .catch(err => {
-          const index = state.attachments.indexOf(placeholder)
-          if (index >= 0) state.attachments.splice(index, 1)
-          renderAttachments()
-          toast(`「${placeholder.fileName}」上传失败：${err.message}`)
-          return null
-        })
+      startAttachmentUpload(placeholder)
     }
   })
 
-  async function uploadFile(file) {
+  async function uploadFile(file, attempt = 0) {
     const headers = {
       'Authorization': `Bearer ${state.token}`,
       'X-Device-Id': state.device,
@@ -3663,9 +3674,23 @@
     }
     if (state.ownerToken) headers['X-Owner-Token'] = state.ownerToken
     if (state.clientId) headers['X-Client-Id'] = state.clientId
-    const res = await fetch(`${state.url}/api/v1/upload`, { method: 'POST', headers, body: file })
+    let res
+    try {
+      res = await fetch(`${state.url}/api/v1/upload`, { method: 'POST', headers, body: file })
+    } catch {
+      // 切后台/锁屏/网络切换时连接常被系统掐断：自动重试，不用重新选文件
+      if (attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 700 * (attempt + 1)))
+        return uploadFile(file, attempt + 1)
+      }
+      throw new Error('网络中断，上传没有完成')
+    }
     if (!res.ok) {
       const data = await res.json().catch(() => ({}))
+      if ((res.status >= 500 || res.status === 429 || res.status === 408) && attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 700 * (attempt + 1)))
+        return uploadFile(file, attempt + 1)
+      }
       throw new Error(data.error || `HTTP ${res.status}`)
     }
     const data = await res.json()
@@ -3686,7 +3711,9 @@
     el.attachPreview.textContent = ''
     state.attachments.forEach((att, index) => {
       const chip = document.createElement('span')
-      chip.className = 'attach-chip' + (att.uploading ? ' uploading' : '')
+      chip.className = 'attach-chip' + (att.uploading ? ' uploading' : '') + (att.failed ? ' failed' : '')
+      if (att.failed) chip.title = `上传失败：${att.error || '网络中断'}，再次发送会自动重试`
+      else if (att.fileName) chip.title = att.fileName
       if (att.kind === 'image' && (att.previewUrl || att.url)) {
         const img = document.createElement('img')
         img.src = att.previewUrl || absUrl(att.url)
@@ -3713,6 +3740,35 @@
       chip.appendChild(removeBtn)
       el.attachPreview.appendChild(chip)
     })
+  }
+
+  // 附件没传上去时：移除"看起来已发出"的乐观消息，把文字和附件恢复到输入区
+  function removeOptimisticMessage(id) {
+    if (!id) return
+    const index = state.messages.findIndex(item => item.id === id)
+    if (index < 0) return
+    state.messages.splice(index, 1)
+    renderMessages(state.messages)
+  }
+
+  function restoreSendAttachments(attachments, resolved) {
+    for (let i = 0; i < attachments.length; i += 1) {
+      const item = (resolved && resolved[i]) || attachments[i]
+      if (!item || state.attachments.includes(item)) continue
+      item.uploading = false
+      item.failed = !(resolved && resolved[i])
+      if (!item.failed) item.error = ''
+      state.attachments.push(item)
+    }
+    renderAttachments()
+  }
+
+  function restoreFailedText(text) {
+    const value = String(text || '')
+    if (!value) return
+    const current = el.input.value
+    el.input.value = current.trim() ? `${value}\n${current}` : value
+    autoGrow()
   }
 
   async function sendMessage() {
@@ -3743,26 +3799,33 @@
     autoGrow()
     showTyping()
 
-    const uploadTasks = attachments.map(att => (
-      att.uploading && att.uploadPromise ? att.uploadPromise : Promise.resolve(att)
-    ))
+    const uploadTasks = attachments.map(att => {
+      if (att.failed) return startAttachmentUpload(att)
+      return att.uploading && att.uploadPromise ? att.uploadPromise : Promise.resolve(att)
+    })
     let resolved
     try {
       resolved = await Promise.all(uploadTasks)
     } catch (err) {
       clearTyping()
+      removeOptimisticMessage(clientMessageId)
+      restoreSendAttachments(attachments, null)
+      restoreFailedText(text)
       appendMessage({
         role: 'system',
-        text: `附件上传失败：${err.message}`,
+        text: `附件上传失败，消息没有发出去，已恢复到输入框：${err.message}`,
         ts: new Date().toISOString(),
       })
       return
     }
     if (resolved.some(att => !att)) {
       clearTyping()
+      removeOptimisticMessage(clientMessageId)
+      restoreSendAttachments(attachments, resolved)
+      restoreFailedText(text)
       appendMessage({
         role: 'system',
-        text: '附件上传失败，请重新选择图片/文件后再发。',
+        text: '附件上传失败，消息没有发出去；已恢复到输入框，再点发送会自动重试。',
         ts: new Date().toISOString(),
       })
       return
