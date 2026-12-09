@@ -15,7 +15,8 @@
 import { getPrincipal } from './principals.mjs'
 import * as store from './user-store.mjs'
 import { buildSystemPrompt, buildTimeLine } from './prompt.mjs'
-import { prepareMood } from './mood.mjs'
+import { prepareMood, applyMoodDelta } from './mood.mjs'
+import { judgeMoodDelta } from './mood-judge.mjs'
 import { buildCanUseTool } from './permissions.mjs'
 import { buildMcpServers, getToolProfileSettings } from './tools.mjs'
 import {
@@ -143,7 +144,7 @@ function resolveChatModel({ principalId, principal }) {
  * @param {(event: object) => void} opts.emit
  * @returns {Promise<{text, cost, turns, isError, sessionId}>}
  */
-export async function runTurn({ principalId, prompt, displayText = null, userAttachments = [], sessionId = null, forceNew = false, source = 'chat', taskLabel = null, emit = () => {}, roleOverride = null }) {
+export async function runTurn({ principalId, prompt, displayText = null, userAttachments = [], sessionId = null, forceNew = false, source = 'chat', taskLabel = null, cronTag = false, emit = () => {}, roleOverride = null }) {
   const principal = buildEffectivePrincipal(principalId, roleOverride)
 
   return withPrincipalLock(principalId, async () => {
@@ -358,11 +359,14 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       : ''
     // 心情由代码兜底更新；只拼在尾部，system prompt 保持不变。
     let moodLine = ''
+    let currentMoodValue = 0
     try {
-      moodLine = prepareMood(principalId, {
+      const prepared = prepareMood(principalId, {
         text: String(displayText ?? prompt ?? ''),
         isChat: !isCron,
-      }).line
+      })
+      moodLine = prepared.line
+      currentMoodValue = Number(prepared.mood?.mood) || 0
     } catch {}
     const agentPrompt = `${handoffBlock}${buildTimeLine()}${moodLine}${recentCronBlock}${cronPromptLabel}${prompt}`
 
@@ -376,6 +380,8 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
         authMode,
         agentEnv,
         cwd: workspace,
+        displayText,
+        source,
         resumeSessionId: rotateAgent ? null : (agentSessionId || null),
         systemPrompt,
         mcpServers,
@@ -501,6 +507,8 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
         type: 'assistant',
         text,
         source,
+        // 固定时间的定时任务打标，空闲主动消息不打标
+        cronTag: source === 'cron' && !!cronTag,
         isError: !!result.isError,
         timestamp: new Date().toISOString(),
       })
@@ -529,6 +537,28 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       } catch {}
     }
     store.touchSession(principalId, finalSessionId)
+
+    // 回合结束后异步结算心情：不阻塞回复，下一回合生效；失败静默。
+    if (!isCron) {
+      try {
+        const judgeText = String(displayText ?? prompt ?? '')
+        judgeMoodDelta({
+          apiKey,
+          baseUrl,
+          authMode,
+          model: activeModel,
+          userText: judgeText,
+          assistantText: text,
+          currentMood: currentMoodValue,
+        })
+          .then((judged) => {
+            if (judged && judged.delta) {
+              applyMoodDelta(principalId, judged.delta, judged.reason)
+            }
+          })
+          .catch(() => {})
+      } catch {}
+    }
 
     try {
       let transcriptEvents = []

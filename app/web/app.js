@@ -13,6 +13,7 @@
     sessionCache: 'jarvis.app.sessionCache.v1',
     usageCache: 'jarvis.app.usageCache.v1',
     usagePresets: 'jarvis.app.usagePresets.v1',
+    minimizedFiles: 'jarvis.app.minimizedFiles.v1',
   }
   const MAX_ATTACHMENTS = 3
   const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
@@ -112,11 +113,26 @@
     attachItems: Array.from(document.querySelectorAll('.sheet-item')),
     fileInput: $('fileInput'),
     attachPreview: $('attachPreview'),
-    imageViewer: $('imageViewer'),
-    imageViewerImg: $('imageViewerImg'),
-    imageViewerName: $('imageViewerName'),
-    imageDownloadBtn: $('imageDownloadBtn'),
-    imageCloseBtn: $('imageCloseBtn'),
+    fileViewer: $('fileViewer'),
+    fileViewerName: $('fileViewerName'),
+    fileViewerBody: $('fileViewerBody'),
+    fileViewerHint: $('fileViewerHint'),
+    fileViewerSystem: $('fileViewerSystem'),
+    fileViewerDownload: $('fileViewerDownload'),
+    fileViewerMinimize: $('fileViewerMinimize'),
+    fileViewerClose: $('fileViewerClose'),
+    imageFeedbackSheet: $('imageFeedbackSheet'),
+    imageFeedbackBackdrop: $('imageFeedbackBackdrop'),
+    imageFeedbackTitle: $('imageFeedbackTitle'),
+    imageFeedbackTags: $('imageFeedbackTags'),
+    imageFeedbackNote: $('imageFeedbackNote'),
+    imageFeedbackSave: $('imageFeedbackSave'),
+    imageFeedbackSkip: $('imageFeedbackSkip'),
+    minimizedShelf: $('minimizedShelf'),
+    minimizedToggle: $('minimizedToggle'),
+    minimizedCount: $('minimizedCount'),
+    minimizedChevron: $('minimizedChevron'),
+    minimizedList: $('minimizedList'),
     toolCount: $('toolCount'),
     toolSearch: $('toolSearch'),
     toolScope: $('toolScope'),
@@ -459,6 +475,23 @@
     appendMessage({ role: 'system', text, ts: new Date().toISOString() })
   }
 
+  // 短暂出现后自动消失的浮动提示（不会留在聊天记录里）
+  let flashNode = null
+  let flashTimer = null
+  function flash(text) {
+    if (!flashNode) {
+      flashNode = document.createElement('div')
+      flashNode.className = 'flash-toast'
+      document.body.appendChild(flashNode)
+    }
+    flashNode.textContent = text || ''
+    flashNode.classList.add('show')
+    clearTimeout(flashTimer)
+    flashTimer = setTimeout(() => {
+      if (flashNode) flashNode.classList.remove('show')
+    }, 1600)
+  }
+
   const CONTEXT_GROUPS = [
     { id: 'system', label: '系统', color: '#3987e5', ids: ['system_prompt'] },
     { id: 'messages', label: '历史', color: '#d95926', ids: ['messages'] },
@@ -646,37 +679,222 @@
   })
   renderContext(null)
 
-  let viewerImage = null
+  // ── 文件查看器（App 内打开 + 最小化到右侧） ─────────────────────────────
+  const VIEWER_VIDEO_EXTS = new Set(['mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v'])
+  const VIEWER_AUDIO_EXTS = new Set(['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'amr'])
+  const VIEWER_TEXT_EXTS = new Set([
+    'txt', 'json', 'csv', 'tsv', 'log', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
+    'css', 'scss', 'less', 'html', 'htm', 'xml', 'yml', 'yaml', 'toml', 'ini', 'conf', 'env',
+    'py', 'sh', 'bash', 'bat', 'ps1', 'sql', 'java', 'kt', 'go', 'rs', 'c', 'h', 'cpp', 'hpp',
+  ])
+  const VIEWER_DOC_EXTS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx'])
+  const MINIMIZED_LIMIT = 12
 
-  function openImageViewer(url, name) {
-    if (!el.imageViewer || !el.imageViewerImg) return
-    viewerImage = { url: absUrl(url), name: name || '图片' }
-    el.imageViewerImg.src = viewerImage.url
-    el.imageViewerName.textContent = viewerImage.name
-    el.imageViewer.classList.remove('hidden')
+  let viewerFile = null
+  let viewerRenderToken = 0
+  let minimizedShelfCollapsed = false
+  let pendingImageFeedback = null
+  const IMAGE_FEEDBACK_TAGS = ['风格', '构图', '配色', '人物', '细节', '文字', '氛围']
+
+  function fileExt(name) {
+    const parts = String(name || '').split('.')
+    return parts.length > 1 ? parts.pop().toLowerCase() : ''
+  }
+
+  function viewerTypeOf(item) {
+    const ext = fileExt(item.name)
+    if (item.kind === 'image' || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) return 'image'
+    if (item.kind === 'video' || VIEWER_VIDEO_EXTS.has(ext)) return 'video'
+    if (item.kind === 'audio' || VIEWER_AUDIO_EXTS.has(ext)) return 'audio'
+    if (ext === 'md' || ext === 'markdown') return 'markdown'
+    if (VIEWER_TEXT_EXTS.has(ext)) return 'text'
+    if (VIEWER_DOC_EXTS.has(ext)) return 'doc'
+    return 'other'
+  }
+
+  function viewerFileUrl(item) {
+    if (!item) return ''
+    if (item.id) return absUrl(`/api/file/${encodeURIComponent(item.id)}`)
+    return absUrl(item.url || '')
+  }
+
+  function setViewerHint(text) {
+    if (!el.fileViewerHint) return
+    el.fileViewerHint.textContent = text || ''
+    el.fileViewerHint.classList.toggle('hidden', !text)
+  }
+
+  function openFileViewer(raw) {
+    if (!el.fileViewer || !el.fileViewerBody) return
+    const item = {
+      id: raw?.id || '',
+      name: raw?.name || '文件',
+      url: raw?.url || '',
+      kind: raw?.kind || 'file',
+      size: raw?.size || 0,
+    }
+    item.key = item.id ? `id:${item.id}` : `url:${item.url}`
+    viewerFile = item
+    el.fileViewerName.textContent = item.name
+    el.fileViewer.classList.remove('hidden')
     document.body.classList.add('viewer-open')
+    renderFileViewer()
   }
 
-  function closeImageViewer() {
-    if (!el.imageViewer) return
-    el.imageViewer.classList.add('hidden')
-    el.imageViewerImg.removeAttribute('src')
-    viewerImage = null
-    document.body.classList.remove('viewer-open')
+  // 兼容旧调用：聊天里的图片/文内图片统一走文件查看器
+  function openImageViewer(url, name) {
+    openFileViewer({ name: name || '图片', url, kind: 'image' })
   }
 
-  function downloadViewerImage() {
-    if (!viewerImage) return
-    const url = browserSafeUrl(viewerImage.url)
-    const name = viewerImage.name || 'image.png'
+  async function renderFileViewer() {
+    const item = viewerFile
+    if (!item || !el.fileViewerBody) return
+    const token = ++viewerRenderToken
+    const body = el.fileViewerBody
+    body.textContent = ''
+    setViewerHint('')
+    const type = viewerTypeOf(item)
+    if (el.fileViewerSystem) {
+      el.fileViewerSystem.classList.toggle('hidden', type === 'image' || type === 'video' || type === 'audio')
+    }
+    const src = viewerFileUrl(item)
+    if (!src) {
+      renderViewerEmpty('文件地址为空，可能已被清理')
+      return
+    }
+    if (type === 'image') {
+      const img = document.createElement('img')
+      img.alt = item.name
+      img.src = src
+      img.addEventListener('error', () => {
+        if (token !== viewerRenderToken) return
+        body.textContent = ''
+        renderViewerEmpty('图片加载失败，可能已过期')
+      })
+      body.appendChild(img)
+      return
+    }
+    if (type === 'video') {
+      const video = document.createElement('video')
+      video.src = src
+      video.controls = true
+      video.playsInline = true
+      body.appendChild(video)
+      return
+    }
+    if (type === 'audio') {
+      const audio = document.createElement('audio')
+      audio.src = src
+      audio.controls = true
+      body.appendChild(audio)
+      return
+    }
+    if (type === 'text' || type === 'markdown') {
+      setViewerHint('正在读取…')
+      try {
+        const res = await fetch(src, { credentials: 'omit' })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const raw = await res.text()
+        if (token !== viewerRenderToken) return
+        const text = raw.length > 300000 ? `${raw.slice(0, 300000)}\n\n……（文件较大，仅显示前 300000 字）` : raw
+        setViewerHint(raw.length > 300000 ? '文件较大，仅显示前面部分' : '')
+        if (type === 'markdown') {
+          const md = document.createElement('div')
+          md.className = 'md file-viewer-md'
+          renderMarkdown(md, text)
+          body.appendChild(md)
+        } else {
+          const pre = document.createElement('pre')
+          pre.textContent = text
+          body.appendChild(pre)
+        }
+      } catch (err) {
+        if (token !== viewerRenderToken) return
+        setViewerHint('')
+        renderViewerEmpty(`读取失败：${err.message}`)
+      }
+      return
+    }
+    if (type === 'doc') {
+      if (!item.id) {
+        renderViewerEmpty('这类文档需要从聊天里的文件打开，才能生成预览')
+        return
+      }
+      setViewerHint('正在解析文档文字…')
+      try {
+        const data = await api(`/api/v1/file/${encodeURIComponent(item.id)}/preview`)
+        if (token !== viewerRenderToken) return
+        const text = String(data.text || '')
+        if (!text.trim()) {
+          const note = data.meta?.note || '没有提取到文字，可能是扫描件或图片型文件'
+          setViewerHint('')
+          renderViewerEmpty(note)
+          return
+        }
+        setViewerHint('文字提取预览：复杂版式、图片和表格样式可能丢失；要看原样点右上角「系统打开」')
+        const pre = document.createElement('pre')
+        pre.textContent = data.meta?.truncated ? `${text}\n\n……（预览已截断，完整内容请系统打开）` : text
+        body.appendChild(pre)
+      } catch (err) {
+        if (token !== viewerRenderToken) return
+        setViewerHint('')
+        renderViewerEmpty(`解析失败：${err.message}`)
+      }
+      return
+    }
+    renderViewerEmpty('这个类型暂不支持 App 内预览，可以交给系统应用打开')
+  }
+
+  function renderViewerEmpty(text) {
+    const box = document.createElement('div')
+    box.className = 'file-viewer-empty'
+    const icon = document.createElement('div')
+    icon.className = 'file-viewer-empty-icon'
+    icon.textContent = '📄'
+    const tip = document.createElement('div')
+    tip.textContent = text || '暂时无法预览'
+    const actions = document.createElement('div')
+    actions.className = 'file-viewer-empty-actions'
+    const openBtn = document.createElement('button')
+    openBtn.type = 'button'
+    openBtn.textContent = '系统打开'
+    openBtn.addEventListener('click', openViewerSystem)
+    const downloadBtn = document.createElement('button')
+    downloadBtn.type = 'button'
+    downloadBtn.textContent = '下载'
+    downloadBtn.addEventListener('click', downloadViewerFile)
+    actions.appendChild(openBtn)
+    actions.appendChild(downloadBtn)
+    box.appendChild(icon)
+    box.appendChild(tip)
+    box.appendChild(actions)
+    el.fileViewerBody.appendChild(box)
+  }
+
+  function openViewerSystem() {
+    if (!viewerFile) return
+    const url = browserSafeUrl(viewerFileUrl(viewerFile))
+    const bridge = notifyBridge()
+    try {
+      if (bridge && typeof bridge.openExternal === 'function') {
+        bridge.openExternal(url)
+        return
+      }
+      window.open(url, '_blank', 'noopener')
+    } catch {}
+  }
+
+  function downloadViewerFile() {
+    if (!viewerFile) return
+    const url = browserSafeUrl(viewerFileUrl(viewerFile))
+    const name = viewerFile.name || 'file'
     const bridge = notifyBridge()
     try {
       if (bridge && typeof bridge.downloadFile === 'function') {
-        bridge.downloadFile(url, name)
-        return
-      }
-      if (bridge && typeof bridge.openExternal === 'function') {
-        bridge.openExternal(url)
+        const ok = bridge.downloadFile(url, name)
+        flash(ok
+          ? `已开始下载，文件在手机「下载」文件夹：${name}`
+          : '下载没有启动，检查网络或存储权限喵')
         return
       }
       const link = document.createElement('a')
@@ -686,6 +904,129 @@
       link.rel = 'noopener'
       link.click()
     } catch {}
+  }
+
+  function closeFileViewer() {
+    if (!el.fileViewer) return
+    el.fileViewer.classList.add('hidden')
+    if (el.fileViewerBody) el.fileViewerBody.textContent = ''
+    setViewerHint('')
+    viewerRenderToken += 1
+    viewerFile = null
+    document.body.classList.remove('viewer-open')
+  }
+
+  function minimizeViewerFile() {
+    if (!viewerFile) return
+    addMinimizedFile(viewerFile)
+    closeFileViewer()
+    flash('已最小化到文件架')
+  }
+
+  function quitViewerFile() {
+    const key = viewerFile?.key || ''
+    closeFileViewer()
+    if (key) removeMinimizedFile(key, { silent: true })
+  }
+
+  // ── 右侧最小化列表 ─────────────────────────────────────────────────────
+  function readMinimizedFiles() {
+    try {
+      const value = JSON.parse(read(KEYS.minimizedFiles, '[]'))
+      return Array.isArray(value)
+        ? value.filter(item => item && item.key && item.name).slice(-MINIMIZED_LIMIT)
+        : []
+    } catch {
+      return []
+    }
+  }
+
+  function writeMinimizedFiles(items) {
+    write(KEYS.minimizedFiles, JSON.stringify((items || []).slice(-MINIMIZED_LIMIT)))
+  }
+
+  function addMinimizedFile(item) {
+    if (!item) return
+    const list = readMinimizedFiles().filter(existing => existing.key !== item.key)
+    list.push({
+      key: item.key,
+      id: item.id || '',
+      name: item.name,
+      url: item.url || '',
+      kind: item.kind || 'file',
+      size: item.size || 0,
+      addedAt: Date.now(),
+    })
+    writeMinimizedFiles(list)
+    minimizedShelfCollapsed = false
+    renderMinimizedShelf()
+  }
+
+  function removeMinimizedFile(key, opts = {}) {
+    if (!key) return
+    const before = readMinimizedFiles()
+    const after = before.filter(item => item.key !== key)
+    if (after.length === before.length) return
+    writeMinimizedFiles(after)
+    renderMinimizedShelf()
+    if (!opts.silent) flash('已从文件架移除')
+  }
+
+  function renderMinimizedShelf() {
+    if (!el.minimizedShelf || !el.minimizedList) return
+    const items = readMinimizedFiles()
+    // 文件架常驻：即使没有最小化文件，也保留入口和数量
+    const visible = !!state.token
+    el.minimizedShelf.classList.toggle('hidden', !visible)
+    if (!visible) return
+    el.minimizedShelf.classList.toggle('is-empty', items.length === 0)
+    if (el.minimizedCount) {
+      el.minimizedCount.textContent = items.length > 99 ? '99+' : String(items.length)
+    }
+    el.minimizedShelf.classList.toggle('collapsed', minimizedShelfCollapsed || items.length === 0)
+    if (el.minimizedChevron) el.minimizedChevron.textContent = (minimizedShelfCollapsed || items.length === 0) ? '▸' : '▾'
+    el.minimizedList.textContent = ''
+    if (!items.length) return
+    for (const item of items) {
+      const visual = fileVisual(item.name)
+      const card = document.createElement('div')
+      card.className = 'minimized-rail-item'
+      card.title = item.name
+      card.setAttribute('role', 'button')
+      card.tabIndex = 0
+      const top = document.createElement('div')
+      top.className = 'rail-item-top'
+      const type = document.createElement('span')
+      type.className = `shelf-type ${visual.cls}`
+      type.textContent = visual.label.slice(0, 4)
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.className = 'rail-remove'
+      remove.setAttribute('aria-label', `关闭 ${item.name}`)
+      remove.textContent = '×'
+      remove.addEventListener('click', event => {
+        event.stopPropagation()
+        removeMinimizedFile(item.key)
+      })
+      top.appendChild(type)
+      top.appendChild(remove)
+      const name = document.createElement('div')
+      name.className = 'rail-name'
+      name.textContent = item.name
+      const open = () => {
+        openFileViewer({ id: item.id, name: item.name, url: item.url, kind: item.kind, size: item.size })
+      }
+      card.addEventListener('click', open)
+      card.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          open()
+        }
+      })
+      card.appendChild(top)
+      card.appendChild(name)
+      el.minimizedList.appendChild(card)
+    }
   }
 
   function setUnread(count) {
@@ -1492,7 +1833,7 @@
       const ts = msg.timestamp || new Date().toISOString()
       // 增量同步可能已经把同一条回复写进列表，这里再兜一层
       if (state.messages.some(m => messagesLookSame(m, { role: 'bot', text: msg.text, ts }))) return
-      appendMessage({ role: 'bot', text: msg.text, ts })
+      appendMessage({ role: 'bot', text: msg.text, ts, tag: msg.tag || '' })
       refreshContext()
       if (state.tab === 'chat' && document.visibilityState === 'visible') markReadSoon()
       else setUnread(state.unread + 1)
@@ -1937,6 +2278,7 @@
       scrollToBottom()
       markReadSoon()
     }
+    renderMinimizedShelf()
     if (name === 'tools') loadTools()
     if (name === 'usage') loadUsage()
     if (name === 'settings') loadSettings()
@@ -2391,6 +2733,14 @@
     const div = document.createElement('div')
     div.className = 'msg ' + (item.role === 'user' ? 'user' : item.role === 'system' ? 'system' : 'bot')
 
+    // 固定时间的定时任务：在气泡里加一个小标签；空闲主动消息没有 tag
+    if (item.role === 'bot' && item.tag === 'cron') {
+      const tag = document.createElement('span')
+      tag.className = 'msg-tag'
+      tag.textContent = '⏰ 定时任务'
+      div.appendChild(tag)
+    }
+
     if (item.text) {
       if (item.role === 'bot') {
         const md = document.createElement('div')
@@ -2409,16 +2759,59 @@
     }
 
     if (item.file) {
-      div.appendChild(buildFileEl(item.file))
+      div.appendChild(buildFileEl(item.file, item.role === 'bot'))
     }
 
     if (item.role !== 'system') {
+      const foot = document.createElement('div')
+      foot.className = 'msg-foot'
       const meta = document.createElement('span')
       meta.className = 'meta'
       meta.textContent = formatTime(item.ts)
-      div.appendChild(meta)
+      foot.appendChild(meta)
+      if (item.text) {
+        const copy = document.createElement('button')
+        copy.type = 'button'
+        copy.className = 'msg-copy'
+        copy.title = '复制这条消息'
+        copy.setAttribute('aria-label', '复制这条消息')
+        copy.textContent = '⧉'
+        copy.addEventListener('click', event => {
+          event.stopPropagation()
+          copyMessageText(item.text)
+        })
+        foot.appendChild(copy)
+      }
+      div.appendChild(foot)
     }
     return div
+  }
+
+  async function copyMessageText(text) {
+    const value = String(text || '')
+    if (!value) return
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value)
+        flash('已复制')
+        return
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = value
+      ta.setAttribute('readonly', '')
+      ta.style.position = 'fixed'
+      ta.style.left = '-9999px'
+      ta.style.top = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+      flash(ok ? '已复制' : '复制失败')
+    } catch {
+      flash('复制失败')
+    }
   }
 
   function buildAttachmentEl(att) {
@@ -2431,7 +2824,7 @@
     return buildMediaEl({ name: att.fileName || att.name, url, kind, size: att.size })
   }
 
-  function buildFileEl(file) {
+  function buildFileEl(file, allowFeedback = false) {
     const url = file.url
       ? absUrl(file.url)
       : (file.id ? `${state.url}/api/file/${encodeURIComponent(file.id)}?token=${encodeURIComponent(state.token)}` : '')
@@ -2441,24 +2834,113 @@
       url,
       kind: file.kind || (file.isImage ? 'image' : 'file'),
       size: file.size,
+      allowFeedback,
     })
   }
 
-  function bindNativeFileLink(link, name, url) {
-    const bridge = notifyBridge()
-    if (!bridge) return
+  function buildImageFeedback(fileId, name) {
+    const bar = document.createElement('div')
+    bar.className = 'image-feedback'
+    const makeButton = (rating, icon, label) => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'image-feedback-btn'
+      button.dataset.rating = rating
+      button.textContent = icon
+      button.title = label
+      button.setAttribute('aria-label', label)
+      button.addEventListener('click', event => {
+        event.stopPropagation()
+        openImageFeedback(fileId, name, rating, bar)
+      })
+      return button
+    }
+    bar.appendChild(makeButton('like', '👍', '这张画得很好，记下来'))
+    bar.appendChild(makeButton('dislike', '👎', '不喜欢这张，下次避开'))
+    return bar
+  }
+
+  function openImageFeedback(fileId, name, rating, bar) {
+    if (!el.imageFeedbackSheet) return
+    pendingImageFeedback = { fileId: fileId || '', name: name || '', rating, bar }
+    el.imageFeedbackTitle.textContent = rating === 'like' ? '这张哪里好？' : '这张哪里不喜欢？'
+    el.imageFeedbackNote.value = ''
+    el.imageFeedbackTags.textContent = ''
+    for (const label of IMAGE_FEEDBACK_TAGS) {
+      const chip = document.createElement('button')
+      chip.type = 'button'
+      chip.className = 'feedback-tag'
+      chip.dataset.tag = label
+      chip.textContent = label
+      chip.addEventListener('click', () => chip.classList.toggle('active'))
+      el.imageFeedbackTags.appendChild(chip)
+    }
+    el.imageFeedbackSheet.classList.remove('hidden')
+  }
+
+  function closeImageFeedback() {
+    if (el.imageFeedbackSheet) el.imageFeedbackSheet.classList.add('hidden')
+    pendingImageFeedback = null
+  }
+
+  async function submitImageFeedback(withReason = true) {
+    const pending = pendingImageFeedback
+    if (!pending) return
+    const tags = withReason
+      ? [...(el.imageFeedbackTags?.querySelectorAll('.feedback-tag.active') || [])].map(chip => chip.dataset.tag)
+      : []
+    const note = withReason ? String(el.imageFeedbackNote?.value || '').trim().slice(0, 200) : ''
+    try {
+      await api('/api/v1/image-feedback', {
+        method: 'POST',
+        body: {
+          fileId: pending.fileId,
+          name: pending.name,
+          rating: pending.rating,
+          tags,
+          note,
+        },
+      })
+      for (const btn of pending.bar.querySelectorAll('.image-feedback-btn')) {
+        btn.classList.toggle('active', btn.dataset.rating === pending.rating)
+      }
+      flash(pending.rating === 'like' ? '已记下喜欢的点喵' : '已记下不喜欢的点喵')
+    } catch {
+      flash('反馈没保存上喵')
+    }
+    closeImageFeedback()
+  }
+
+  function bindNativeFileLink(link, name, url, id, kind, size) {
     const isApk = /\.apk(\?|$)/i.test(name || '') || /\.apk(\?|$)/i.test(url || '')
+    const ext = fileExt(name)
     link.addEventListener('click', event => {
-      // 聊天里的文件统一先交给浏览器/系统下载；只有设置里的“下载并安装”才走 App 内安装器。
-      if (typeof bridge.openExternal === 'function') {
-        event.preventDefault()
-        bridge.openExternal(browserSafeUrl(url))
+      // APK 没有预览意义，仍旧交给系统浏览器/安装器
+      if (isApk) {
+        const bridge = notifyBridge()
+        if (bridge && typeof bridge.openExternal === 'function') {
+          event.preventDefault()
+          bridge.openExternal(browserSafeUrl(url))
+          return
+        }
+        if (bridge && typeof bridge.installUpdate === 'function') {
+          event.preventDefault()
+          bridge.installUpdate(browserSafeUrl(url), '')
+        }
         return
       }
-      if (isApk && typeof bridge.installUpdate === 'function') {
-        event.preventDefault()
-        bridge.installUpdate(browserSafeUrl(url), '')
+      // 压缩包先下载，App 内只保留最小化入口没有意义
+      if (['zip', 'rar', '7z'].includes(ext)) {
+        const bridge = notifyBridge()
+        if (bridge && typeof bridge.openExternal === 'function') {
+          event.preventDefault()
+          bridge.openExternal(browserSafeUrl(url))
+        }
+        return
       }
+      // 其余文件在 App 内打开，退出时可选择最小化到右侧
+      event.preventDefault()
+      openFileViewer({ id: id || '', name: name || '文件', url, kind: kind || 'file', size: size || 0 })
     })
   }
 
@@ -2484,7 +2966,7 @@
     return map[ext] || { label: (ext || 'FILE').slice(0, 4).toUpperCase(), cls: 'generic', type: '文件' }
   }
 
-  function buildMediaEl({ name, url, kind, size }) {
+  function buildMediaEl({ id, name, url, kind, size, allowFeedback }) {
     const wrap = document.createElement('div')
     if (kind === 'image') {
       const img = document.createElement('img')
@@ -2493,6 +2975,7 @@
       img.alt = name || '图片'
       img.addEventListener('click', () => openImageViewer(url, name || '图片'))
       wrap.appendChild(img)
+      if (allowFeedback) wrap.appendChild(buildImageFeedback(id, name))
       return wrap
     }
     if (kind === 'video') {
@@ -2541,7 +3024,7 @@
     action.textContent = isApk ? '下载' : '打开'
     card.appendChild(action)
 
-    bindNativeFileLink(card, name || '', url)
+    bindNativeFileLink(card, name || '', url, id || '', kind || 'file', size)
     wrap.appendChild(card)
     return wrap
   }
@@ -3071,16 +3554,27 @@
     item.addEventListener('click', () => pickAttachment(item.dataset.kind))
   }
 
-  if (el.imageCloseBtn) el.imageCloseBtn.addEventListener('click', closeImageViewer)
-  if (el.imageDownloadBtn) el.imageDownloadBtn.addEventListener('click', downloadViewerImage)
-  if (el.imageViewer) {
-    el.imageViewer.addEventListener('click', event => {
-      if (event.target === el.imageViewer) closeImageViewer()
+  if (el.fileViewerClose) el.fileViewerClose.addEventListener('click', quitViewerFile)
+  if (el.fileViewer) {
+    el.fileViewer.addEventListener('click', event => {
+      if (event.target === el.fileViewer) quitViewerFile()
+    })
+  }
+  if (el.fileViewerDownload) el.fileViewerDownload.addEventListener('click', downloadViewerFile)
+  if (el.fileViewerSystem) el.fileViewerSystem.addEventListener('click', openViewerSystem)
+  if (el.fileViewerMinimize) el.fileViewerMinimize.addEventListener('click', minimizeViewerFile)
+  if (el.imageFeedbackSave) el.imageFeedbackSave.addEventListener('click', () => submitImageFeedback(true))
+  if (el.imageFeedbackSkip) el.imageFeedbackSkip.addEventListener('click', () => submitImageFeedback(false))
+  if (el.imageFeedbackBackdrop) el.imageFeedbackBackdrop.addEventListener('click', closeImageFeedback)
+  if (el.minimizedToggle) {
+    el.minimizedToggle.addEventListener('click', () => {
+      minimizedShelfCollapsed = !minimizedShelfCollapsed
+      renderMinimizedShelf()
     })
   }
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && el.imageViewer && !el.imageViewer.classList.contains('hidden')) {
-      closeImageViewer()
+    if (event.key === 'Escape' && el.fileViewer && !el.fileViewer.classList.contains('hidden')) {
+      quitViewerFile()
     }
   })
 
@@ -3112,6 +3606,32 @@
     el.fileInput.click()
   }
 
+  // 开始上传一个附件；失败时保留卡片（可随下次发送自动重试），不再静默移除
+  function startAttachmentUpload(placeholder) {
+    placeholder.uploading = true
+    placeholder.failed = false
+    placeholder.error = ''
+    renderAttachments()
+    placeholder.uploadPromise = uploadFile(placeholder.file)
+      .then(uploaded => {
+        uploaded.previewUrl = placeholder.previewUrl
+        uploaded.uploading = false
+        const index = state.attachments.indexOf(placeholder)
+        if (index >= 0) state.attachments[index] = uploaded
+        renderAttachments()
+        return uploaded
+      })
+      .catch(err => {
+        placeholder.uploading = false
+        placeholder.failed = true
+        placeholder.error = err.message
+        renderAttachments()
+        toast(`「${placeholder.fileName}」上传失败：${err.message}`)
+        return null
+      })
+    return placeholder.uploadPromise
+  }
+
   el.fileInput.addEventListener('change', async () => {
     const files = Array.from(el.fileInput.files || [])
     el.fileInput.value = ''
@@ -3141,26 +3661,11 @@
     }
     renderAttachments()
     for (const placeholder of pending) {
-      placeholder.uploadPromise = uploadFile(placeholder.file)
-        .then(uploaded => {
-          uploaded.previewUrl = placeholder.previewUrl
-          uploaded.uploading = false
-          const index = state.attachments.indexOf(placeholder)
-          if (index >= 0) state.attachments[index] = uploaded
-          renderAttachments()
-          return uploaded
-        })
-        .catch(err => {
-          const index = state.attachments.indexOf(placeholder)
-          if (index >= 0) state.attachments.splice(index, 1)
-          renderAttachments()
-          toast(`「${placeholder.fileName}」上传失败：${err.message}`)
-          return null
-        })
+      startAttachmentUpload(placeholder)
     }
   })
 
-  async function uploadFile(file) {
+  async function uploadFile(file, attempt = 0) {
     const headers = {
       'Authorization': `Bearer ${state.token}`,
       'X-Device-Id': state.device,
@@ -3169,9 +3674,23 @@
     }
     if (state.ownerToken) headers['X-Owner-Token'] = state.ownerToken
     if (state.clientId) headers['X-Client-Id'] = state.clientId
-    const res = await fetch(`${state.url}/api/v1/upload`, { method: 'POST', headers, body: file })
+    let res
+    try {
+      res = await fetch(`${state.url}/api/v1/upload`, { method: 'POST', headers, body: file })
+    } catch {
+      // 切后台/锁屏/网络切换时连接常被系统掐断：自动重试，不用重新选文件
+      if (attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 700 * (attempt + 1)))
+        return uploadFile(file, attempt + 1)
+      }
+      throw new Error('网络中断，上传没有完成')
+    }
     if (!res.ok) {
       const data = await res.json().catch(() => ({}))
+      if ((res.status >= 500 || res.status === 429 || res.status === 408) && attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 700 * (attempt + 1)))
+        return uploadFile(file, attempt + 1)
+      }
       throw new Error(data.error || `HTTP ${res.status}`)
     }
     const data = await res.json()
@@ -3192,7 +3711,9 @@
     el.attachPreview.textContent = ''
     state.attachments.forEach((att, index) => {
       const chip = document.createElement('span')
-      chip.className = 'attach-chip' + (att.uploading ? ' uploading' : '')
+      chip.className = 'attach-chip' + (att.uploading ? ' uploading' : '') + (att.failed ? ' failed' : '')
+      if (att.failed) chip.title = `上传失败：${att.error || '网络中断'}，再次发送会自动重试`
+      else if (att.fileName) chip.title = att.fileName
       if (att.kind === 'image' && (att.previewUrl || att.url)) {
         const img = document.createElement('img')
         img.src = att.previewUrl || absUrl(att.url)
@@ -3219,6 +3740,35 @@
       chip.appendChild(removeBtn)
       el.attachPreview.appendChild(chip)
     })
+  }
+
+  // 附件没传上去时：移除"看起来已发出"的乐观消息，把文字和附件恢复到输入区
+  function removeOptimisticMessage(id) {
+    if (!id) return
+    const index = state.messages.findIndex(item => item.id === id)
+    if (index < 0) return
+    state.messages.splice(index, 1)
+    renderMessages(state.messages)
+  }
+
+  function restoreSendAttachments(attachments, resolved) {
+    for (let i = 0; i < attachments.length; i += 1) {
+      const item = (resolved && resolved[i]) || attachments[i]
+      if (!item || state.attachments.includes(item)) continue
+      item.uploading = false
+      item.failed = !(resolved && resolved[i])
+      if (!item.failed) item.error = ''
+      state.attachments.push(item)
+    }
+    renderAttachments()
+  }
+
+  function restoreFailedText(text) {
+    const value = String(text || '')
+    if (!value) return
+    const current = el.input.value
+    el.input.value = current.trim() ? `${value}\n${current}` : value
+    autoGrow()
   }
 
   async function sendMessage() {
@@ -3249,26 +3799,33 @@
     autoGrow()
     showTyping()
 
-    const uploadTasks = attachments.map(att => (
-      att.uploading && att.uploadPromise ? att.uploadPromise : Promise.resolve(att)
-    ))
+    const uploadTasks = attachments.map(att => {
+      if (att.failed) return startAttachmentUpload(att)
+      return att.uploading && att.uploadPromise ? att.uploadPromise : Promise.resolve(att)
+    })
     let resolved
     try {
       resolved = await Promise.all(uploadTasks)
     } catch (err) {
       clearTyping()
+      removeOptimisticMessage(clientMessageId)
+      restoreSendAttachments(attachments, null)
+      restoreFailedText(text)
       appendMessage({
         role: 'system',
-        text: `附件上传失败：${err.message}`,
+        text: `附件上传失败，消息没有发出去，已恢复到输入框：${err.message}`,
         ts: new Date().toISOString(),
       })
       return
     }
     if (resolved.some(att => !att)) {
       clearTyping()
+      removeOptimisticMessage(clientMessageId)
+      restoreSendAttachments(attachments, resolved)
+      restoreFailedText(text)
       appendMessage({
         role: 'system',
-        text: '附件上传失败，请重新选择图片/文件后再发。',
+        text: '附件上传失败，消息没有发出去；已恢复到输入框，再点发送会自动重试。',
         ts: new Date().toISOString(),
       })
       return

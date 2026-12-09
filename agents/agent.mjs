@@ -41,6 +41,17 @@ const MEMORY_TRIGGER_RE = /记住|记一下|别忘了|记录一下|remember\s+th
 const SIGNAL_FILE = path.join(import.meta.dirname, 'tools', '_reload.signal')
 
 /**
+ * 计算自动记忆兜底要保存的文本：只认用户实际发送的文本（displayText）。
+ * 绝不回退到 agent prompt —— prompt 里拼了时间/心情/最近 cron 结果/压缩交接，
+ * 且 cron 正文本身就可能含「别忘了」，行级过滤容易漏，宁可不记也不污染长期记忆。
+ * 定时任务不参与自动记忆兜底（由调用方保证）。
+ */
+export function resolveMemoryFallbackText(_prompt, displayText = null) {
+  if (displayText === null || displayText === undefined) return ''
+  return String(displayText).trim()
+}
+
+/**
  * SDK 会把整段 system prompt 都算进 system_prompt；
  * 把长期记忆的估算 token 拆到 memory_files，上下文条才能看出记忆占了多少。
  * persona/规则仍然留在 system_prompt 里。只对 SDK 真实统计生效；fallback 已经自己拆分过。
@@ -133,6 +144,8 @@ export function buildInjectedEnv({
  * @param {Function} options.canUseTool        由 core/permissions 生成的权限回调
  * @param {{append: Function}} options.memory  记忆写入回调（按 principal）
  * @param {Function} options.reloadMcpServers  工具热加载回调
+ * @param {string|null} options.displayText    用户实际发送的文本（不含内部前缀），用于自动记忆兜底
+ * @param {string} options.source              回合来源：chat / app / cron 等
  */
 export async function* run(prompt, options = {}) {
   const {
@@ -151,6 +164,8 @@ export async function* run(prompt, options = {}) {
     memory,
     reloadMcpServers,
     contextHints = {},
+    displayText = null,
+    source = 'chat',
   } = options
 
   if (!apiKey) {
@@ -270,10 +285,15 @@ export async function* run(prompt, options = {}) {
         const text = msg.result || collectedText
 
         // [MEMORY:type:content] → 当前用户长期记忆
-        const memoryMatches = [...text.matchAll(/\[MEMORY:(\w+):([^\]]+)\]/g)]
-        for (const [, mType, mContent] of memoryMatches) {
+        // 大小写不敏感：模型偶尔会写成 [Memory:preference:...]，之前漏存了一批记忆。
+        const memoryMatches = [...text.matchAll(/\[MEMORY:(\w+):([^\]]+)\]/gi)]
+        for (const [, rawType, rawContent] of memoryMatches) {
           if (!memory?.append) continue
-          const entry = memory.append({ content: mContent.trim(), type: mType, refs: [] })
+          const mType = rawType.trim().toLowerCase()
+          const mContent = rawContent.trim()
+          // 模型偶尔会把格式模板原样输出成 [MEMORY:type:content]，不当记忆存。
+          if (!mContent || (mType === 'type' && mContent === 'content')) continue
+          const entry = memory.append({ content: mContent, type: mType, refs: [] })
           yield { type: 'memory', action: 'append', entry }
         }
 
@@ -288,8 +308,11 @@ export async function* run(prompt, options = {}) {
           yield { type: 'memory', action: 'file_op', entry }
         }
 
-        if (MEMORY_TRIGGER_RE.test(prompt) && !memoryMatches.length && memory?.append) {
-          const entry = memory.append({ content: `用户要求记住：${prompt.slice(0, 200)}`, type: 'fact', refs: [] })
+        // 自动记忆兜底：只针对用户聊天文本，且不能把内部时间/心情/cron 提示词写进长期记忆。
+        // 定时任务 prompt 里常有“别忘了”等字样，绝不能触发自动记忆。
+        const memoryFallbackText = source === 'cron' ? '' : resolveMemoryFallbackText(prompt, displayText)
+        if (memoryFallbackText && MEMORY_TRIGGER_RE.test(memoryFallbackText) && !memoryMatches.length && memory?.append) {
+          const entry = memory.append({ content: `用户要求记住：${memoryFallbackText.slice(0, 200)}`, type: 'fact', refs: [] })
           yield { type: 'memory', action: 'append', entry }
         }
 

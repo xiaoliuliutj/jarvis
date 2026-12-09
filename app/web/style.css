@@ -385,7 +385,8 @@ body { overflow: hidden; }
 .empty-state { color: var(--muted); font-size: 13px; text-align: center; padding: 32px 12px; }
 
 .msg {
-  max-width: 88%;
+  position: relative;
+  max-width: 80%;
   padding: 8px 11px;
   border-radius: 12px;
   font-size: 14px;
@@ -417,6 +418,42 @@ body { overflow: hidden; }
 }
 .msg .meta { display: block; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
 .msg.user .meta { color: rgba(246, 244, 236, 0.6); }
+.msg-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 3px;
+}
+.msg-foot .meta { margin-top: 0; }
+.msg-copy {
+  flex: 0 0 auto;
+  padding: 1px 3px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.65;
+  cursor: pointer;
+}
+.msg-copy:active { opacity: 1; background: rgba(18, 59, 47, 0.08); }
+.msg.user .msg-copy { color: rgba(246, 244, 236, 0.65); }
+.msg.user .msg-copy:active { background: rgba(255, 255, 255, 0.14); }
+.msg-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 5px;
+  padding: 1px 7px;
+  border: 1px solid rgba(18, 59, 47, 0.14);
+  border-radius: 999px;
+  background: #f1eee4;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 16px;
+  letter-spacing: 0.2px;
+}
 
 .msg img.media {
   display: block;
@@ -432,6 +469,57 @@ body { overflow: hidden; }
 }
 .msg video.media { display: block; max-width: 100%; border-radius: 10px; margin-top: 6px; }
 .msg audio.media { display: block; width: 100%; margin-top: 6px; }
+.image-feedback { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+.image-feedback-btn {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.image-feedback-btn:active { transform: scale(0.96); }
+.image-feedback-btn.active {
+  border-color: var(--green);
+  background: rgba(18, 59, 47, 0.08);
+  opacity: 1;
+}
+.feedback-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 2px 12px;
+}
+.feedback-tag {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.feedback-tag.active {
+  border-color: var(--green);
+  background: rgba(18, 59, 47, 0.08);
+  color: var(--green);
+}
+.feedback-note {
+  display: block;
+  width: 100%;
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.feedback-note::placeholder { color: var(--muted); }
 
 /* ── markdown ─────────────────────────────────────────────────────────── */
 .msg .md { white-space: normal; overflow-wrap: anywhere; }
@@ -515,7 +603,7 @@ body { overflow: hidden; }
 .msg .md .md-task { margin-right: 4px; }
 
 body.viewer-open { overflow: hidden; }
-.image-viewer {
+.file-viewer {
   position: fixed;
   inset: 0;
   z-index: 80;
@@ -523,7 +611,8 @@ body.viewer-open { overflow: hidden; }
   flex-direction: column;
   background: rgba(7, 12, 10, 0.96);
 }
-.image-viewer-bar {
+.file-viewer.hidden { display: none !important; }
+.file-viewer-bar {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -531,17 +620,17 @@ body.viewer-open { overflow: hidden; }
   padding: calc(12px + env(safe-area-inset-top)) 14px 12px;
   color: #f2efe4;
 }
-.image-viewer-name {
+.file-viewer-name {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
-  color: rgba(242, 239, 228, 0.8);
+  color: rgba(242, 239, 228, 0.85);
 }
-.image-viewer-actions { display: flex; gap: 8px; flex: 0 0 auto; }
-.image-viewer-btn {
+.file-viewer-actions { display: flex; gap: 8px; flex: 0 0 auto; }
+.file-viewer-btn {
   padding: 7px 11px;
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 999px;
@@ -550,15 +639,236 @@ body.viewer-open { overflow: hidden; }
   font-size: 12px;
   cursor: pointer;
 }
-.image-viewer-btn.close { width: 32px; height: 32px; padding: 0; font-size: 20px; line-height: 1; }
-.image-viewer img {
+.file-viewer-btn.close { width: 32px; height: 32px; padding: 0; font-size: 20px; line-height: 1; }
+.file-viewer-hint {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(242, 239, 228, 0.62);
+  background: rgba(255, 255, 255, 0.04);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.file-viewer-hint.hidden { display: none !important; }
+.file-viewer-body {
   flex: 1 1 auto;
   min-height: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  padding: 0 10px calc(20px + env(safe-area-inset-bottom));
+  overflow: auto;
+  padding: 10px 12px calc(20px + env(safe-area-inset-bottom));
+  color: #f2efe4;
 }
+.file-viewer-body img,
+.file-viewer-body video {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+  object-fit: contain;
+}
+.file-viewer-body audio { width: 100%; margin-top: 12px; }
+.file-viewer-body pre {
+  margin: 0;
+  min-height: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font: 12px/1.65 ui-monospace, "Cascadia Code", Consolas, monospace;
+  color: #e9e5d8;
+}
+.file-viewer-body .file-viewer-md {
+  padding: 14px;
+  border-radius: 12px;
+  background: #fbf8ee;
+  color: #1f2a24;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.file-viewer-body .file-viewer-md h1,
+.file-viewer-body .file-viewer-md h2,
+.file-viewer-body .file-viewer-md h3 {
+  margin: 14px 0 8px;
+  line-height: 1.35;
+}
+.file-viewer-body .file-viewer-md p { margin: 8px 0; }
+.file-viewer-body .file-viewer-md ul,
+.file-viewer-body .file-viewer-md ol { padding-left: 22px; margin: 8px 0; }
+.file-viewer-body .file-viewer-md code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(18, 59, 47, 0.08);
+  font-size: 0.92em;
+}
+.file-viewer-body .file-viewer-md pre {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(18, 59, 47, 0.07);
+  color: inherit;
+  overflow: auto;
+}
+.file-viewer-body .file-viewer-md table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+.file-viewer-body .file-viewer-md th,
+.file-viewer-body .file-viewer-md td { border: 1px solid rgba(18, 59, 47, 0.16); padding: 5px 8px; font-size: 12.5px; }
+.file-viewer-body .file-viewer-md blockquote {
+  margin: 8px 0;
+  padding: 4px 10px;
+  border-left: 3px solid rgba(18, 59, 47, 0.25);
+  color: rgba(31, 42, 36, 0.75);
+}
+.file-viewer-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 55vh;
+  padding: 24px;
+  text-align: center;
+  color: rgba(242, 239, 228, 0.66);
+  font-size: 13px;
+}
+.file-viewer-empty .file-viewer-empty-icon { font-size: 42px; line-height: 1; opacity: 0.85; }
+.file-viewer-empty-actions { display: flex; gap: 10px; margin-top: 4px; }
+.file-viewer-empty-actions button {
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2efe4;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* 文件查看器头部：两个明确的动作按钮 */
+.file-viewer-btn.minimize {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.14);
+}
+.file-viewer-btn.quit {
+  border-color: #1c5140;
+  background: #1c5140;
+  color: #fff;
+}
+
+/* 右侧最小化文件架：窄条、靠右、悬在会话上方 */
+.minimized-rail {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  width: 72px;
+  max-height: calc(100% - 16px);
+}
+.minimized-rail.hidden { display: none !important; }
+.minimized-rail-head {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  padding: 4px 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 6px rgba(18, 59, 47, 0.1);
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 14px;
+  cursor: pointer;
+}
+.rail-head-label { flex: 1 1 auto; text-align: left; }
+.minimized-rail-head b {
+  flex: 0 0 auto;
+  min-width: 14px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(18, 59, 47, 0.1);
+  color: var(--green);
+  font-size: 9px;
+  line-height: 13px;
+  text-align: center;
+}
+.rail-chevron { flex: 0 0 auto; font-size: 9px; color: var(--muted); }
+.minimized-rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 1px;
+  scrollbar-width: none;
+}
+.minimized-rail-list::-webkit-scrollbar { display: none; }
+.minimized-rail.collapsed .minimized-rail-list { display: none; }
+.minimized-rail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 6px 7px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 3px 8px rgba(18, 59, 47, 0.1);
+  cursor: pointer;
+}
+.minimized-rail-item:active { transform: scale(0.985); }
+.rail-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.shelf-type {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: rgba(18, 59, 47, 0.08);
+  color: var(--green);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+.shelf-type.pdf { background: #fdecea; color: #a33a2b; }
+.shelf-type.doc { background: #e8eefc; color: #2b4c8c; }
+.shelf-type.sheet { background: #e6f3ea; color: #1c6640; }
+.shelf-type.ppt { background: #fdf0e3; color: #a8621a; }
+.shelf-type.zip { background: #f0ece2; color: #6f5b32; }
+.shelf-type.text { background: #eef0ee; color: #4c5a52; }
+.rail-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  word-break: break-all;
+  color: var(--text);
+  font-size: 9.5px;
+  line-height: 1.35;
+}
+.rail-remove {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.rail-remove:active { background: rgba(18, 59, 47, 0.08); }
+@media (max-width: 380px) {
+  .minimized-rail { width: 64px; right: 8px; }
+}
+
 .media-chip { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
 
 .file-card {
@@ -741,6 +1051,23 @@ body.viewer-open { overflow: hidden; }
   border-radius: 9px;
 }
 .attach-chip.uploading { opacity: 0.62; }
+.attach-chip.failed { border-color: var(--danger); }
+.attach-chip.failed::after {
+  content: '!';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
 .attach-chip img {
   width: 100%;
   height: 100%;
@@ -1239,7 +1566,9 @@ body.viewer-open { overflow: hidden; }
 
 /* ── attachment sheet ─────────────────────────────────────────────────── */
 
-.sheet {
+/* 注意：类名用 attach-sheet 而不是 sheet —— 「sheet」已被文件类型徽标
+   (.file-icon.sheet / .shelf-type.sheet) 使用，fixed 定位会污染那些图标。 */
+.attach-sheet {
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -1247,7 +1576,7 @@ body.viewer-open { overflow: hidden; }
   flex-direction: column;
   justify-content: flex-end;
 }
-.sheet.hidden { display: none !important; }
+.attach-sheet.hidden { display: none !important; }
 .sheet-backdrop {
   position: absolute;
   inset: 0;
@@ -1419,3 +1748,25 @@ body.viewer-open { overflow: hidden; }
   .stat-grid { grid-template-columns: repeat(4, 1fr); }
   #view-tools, #view-usage, #view-settings { max-width: 720px; width: 100%; margin: 0 auto; }
 }
+
+/* 短暂浮动提示（自动消失，不进入聊天记录） */
+.flash-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  z-index: 120;
+  max-width: 76vw;
+  padding: 8px 15px;
+  border-radius: 999px;
+  background: rgba(18, 59, 47, 0.92);
+  color: #f6f4ec;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  box-shadow: 0 6px 20px rgba(18, 59, 47, 0.22);
+}
+.flash-toast.show { opacity: 1; transform: translate(-50%, 0); }

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123b2f" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.png" />
-  <link rel="stylesheet" href="/style.css?v=88" />
+  <link rel="stylesheet" href="/style.css?v=102" />
   <title>Jarvis</title>
 </head>
 <body>
@@ -43,6 +43,14 @@
         <div class="chat-scroll-wrap">
           <div id="messages" aria-live="polite">
             <div class="empty-state" id="chatEmpty">和 Jarvis 说点什么喵～</div>
+          </div>
+          <div id="minimizedShelf" class="minimized-rail hidden">
+            <button id="minimizedToggle" class="minimized-rail-head" type="button">
+              <span class="rail-head-label">文件架</span>
+              <b id="minimizedCount">0</b>
+              <span id="minimizedChevron" class="rail-chevron">▾</span>
+            </button>
+            <div id="minimizedList" class="minimized-rail-list"></div>
           </div>
           <div id="chatScrollbar" class="chat-scrollbar hidden">
             <div id="chatScrollbarThumb" class="chat-scrollbar-thumb"></div>
@@ -257,7 +265,7 @@
     </nav>
   </div>
 
-  <div id="attachSheet" class="sheet hidden">
+  <div id="attachSheet" class="attach-sheet hidden">
     <div id="attachBackdrop" class="sheet-backdrop"></div>
     <div class="sheet-panel">
       <div class="sheet-grid">
@@ -271,15 +279,30 @@
     </div>
   </div>
 
-  <div id="imageViewer" class="image-viewer hidden">
-    <div class="image-viewer-bar">
-      <span id="imageViewerName" class="image-viewer-name">图片</span>
-      <div class="image-viewer-actions">
-        <button id="imageDownloadBtn" class="image-viewer-btn">下载</button>
-        <button id="imageCloseBtn" class="image-viewer-btn close" aria-label="关闭">×</button>
+  <div id="fileViewer" class="file-viewer hidden">
+    <div class="file-viewer-bar">
+      <span id="fileViewerName" class="file-viewer-name">文件</span>
+      <div class="file-viewer-actions">
+        <button id="fileViewerSystem" class="file-viewer-btn">系统打开</button>
+        <button id="fileViewerDownload" class="file-viewer-btn">下载</button>
+        <button id="fileViewerMinimize" class="file-viewer-btn minimize">最小化</button>
+        <button id="fileViewerClose" class="file-viewer-btn quit">退出</button>
       </div>
     </div>
-    <img id="imageViewerImg" alt="图片预览" />
+    <div id="fileViewerHint" class="file-viewer-hint hidden"></div>
+    <div id="fileViewerBody" class="file-viewer-body"></div>
+  </div>
+
+
+  <div id="imageFeedbackSheet" class="attach-sheet hidden">
+    <div id="imageFeedbackBackdrop" class="sheet-backdrop"></div>
+    <div class="sheet-panel">
+      <div id="imageFeedbackTitle" class="file-exit-title">这张哪里好？</div>
+      <div id="imageFeedbackTags" class="feedback-tags"></div>
+      <textarea id="imageFeedbackNote" class="feedback-note" rows="2" placeholder="再补一句（可选），比如“眼睛画得好”“背景太乱”"></textarea>
+      <button id="imageFeedbackSave" class="primary-btn">保存反馈</button>
+      <button id="imageFeedbackSkip" class="sheet-cancel">不写原因，直接记录</button>
+    </div>
   </div>
 
   <div id="login" class="setup hidden">
@@ -445,6 +468,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=97"></script>
+  <script src="/app.js?v=112"></script>
 </body>
 </html>

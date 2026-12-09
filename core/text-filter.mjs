@@ -7,12 +7,15 @@
 
 const SILENT_BRACKET_RE = /[\[【(（]\s*silent\b[^\]】)）]*[\]】)）]/gi
 const SILENT_ONLY_RE = /^[\s"'“”‘’]*silent[\s"'“”‘’。.!！?？]*$/i
+// [MEMORY:type:content] 是写入长期记忆的控制标记，大小写都可能出现，不面向用户展示。
+const MEMORY_BRACKET_RE = /\[\s*memory\s*:[^\]\n]*\]/gi
 
-/** 去掉正文里的 [SILENT] / [silent:原因] 等控制标记。 */
+/** 去掉正文里的 [SILENT] / [silent:原因] / [MEMORY:type:content] 等控制标记。 */
 export function stripSilentMarkers(text) {
   if (typeof text !== 'string') return ''
   return text
     .replace(SILENT_BRACKET_RE, '')
+    .replace(MEMORY_BRACKET_RE, '')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()

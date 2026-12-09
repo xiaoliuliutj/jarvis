@@ -44,6 +44,7 @@ import { verifyOwnerToken } from '../../core/owner-token.mjs'
 import { queryOr } from '../../core/query-client.mjs'
 import { tailUiMessages, beforeUiMessages, afterUiMessages, uiReadInfo, historyTexts } from '../../core/read-model.mjs'
 import { listPendingApprovals, decideApproval } from '../../core/admin-approvals.mjs'
+import { parseFilePreview } from '../../core/file-parsers/index.mjs'
 
 export const id = 'app'
 
@@ -725,12 +726,76 @@ function buildServer() {
     try {
       if (!fs.existsSync(item.filePath)) return res.status(410).json({ ok: false, error: '文件已清理' })
       res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(item.fileName)}`)
+      // 文件 id 对应内容不变，允许手机端长期缓存，重复查看不再走网络
+      res.setHeader('Cache-Control', 'private, max-age=31536000, immutable')
       res.sendFile(item.filePath)
     } catch (err) {
       logError('app.file.fail', err.message, { fileId: req.params.id })
       res.status(500).json({ ok: false, error: '文件读取失败' })
     }
   })
+
+  // App 内文件查看器：把 PDF / Word / Excel / 文本解析成文字预览
+  app.get('/api/v1/file/:id/preview', auth, asyncRoute(async (req, res) => {
+    const item = getStagedFile(String(req.params.id || ''))
+    if (!item) return res.status(404).json({ ok: false, error: '文件不存在或已过期' })
+    try {
+      if (!fs.existsSync(item.filePath)) return res.status(410).json({ ok: false, error: '文件已清理' })
+      const stat = fs.statSync(item.filePath)
+      if (stat.size > 30 * 1024 * 1024) {
+        return res.json({ ok: true, name: item.fileName, size: stat.size, parser: null, text: '', meta: { note: '文件太大，暂不生成预览' } })
+      }
+      const buffer = fs.readFileSync(item.filePath)
+      const preview = await parseFilePreview({ fileName: item.fileName, buffer, maxChars: 20000 })
+      res.json({
+        ok: true,
+        name: item.fileName,
+        size: stat.size,
+        parser: preview.parser,
+        text: preview.text || '',
+        meta: preview.meta || {},
+      })
+    } catch (err) {
+      logError('app.file.preview.fail', err.message, { fileId: req.params.id })
+      res.status(500).json({ ok: false, error: '预览生成失败' })
+    }
+  }))
+
+  // 图片消息点赞/点踩：记录对生成图的反馈，供后续绘图参考
+  app.post('/api/v1/image-feedback', auth, asyncRoute(async (req, res) => {
+    const { principal } = appPrincipalFor(req)
+    const rating = String(req.body?.rating || '')
+    if (!['like', 'dislike'].includes(rating)) {
+      return res.status(400).json({ ok: false, error: 'rating 必须是 like 或 dislike' })
+    }
+    const tags = Array.isArray(req.body?.tags)
+      ? req.body.tags.map(tag => String(tag || '').slice(0, 20)).filter(Boolean).slice(0, 8)
+      : []
+    const record = {
+      name: String(req.body?.name || '').slice(0, 120),
+      fileId: String(req.body?.fileId || '').slice(0, 80),
+      rating,
+      tags,
+      note: String(req.body?.note || '').slice(0, 200),
+      ts: new Date().toISOString(),
+    }
+    try {
+      const dir = path.join(ROOT, 'userdata', principal.id, 'workspace')
+      fs.mkdirSync(dir, { recursive: true })
+      const file = path.join(dir, 'image-feedback.json')
+      let list = []
+      try {
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+        if (Array.isArray(parsed)) list = parsed
+      } catch {}
+      list.push(record)
+      fs.writeFileSync(file, JSON.stringify(list.slice(-200), null, 2), 'utf8')
+      res.json({ ok: true, count: list.length })
+    } catch (err) {
+      logError('app.image.feedback.fail', err.message, { principalId: principal.id })
+      res.status(500).json({ ok: false, error: '保存反馈失败' })
+    }
+  }))
 
   // ── v1：App 管理台 ────────────────────────────────────────────────────────
 
@@ -996,6 +1061,7 @@ function buildServer() {
     }
     res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(item.fileName)}`)
     res.type(item.mime)
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable')
     res.sendFile(item.filePath)
   })
 
@@ -1511,6 +1577,7 @@ export async function send(externalUserId, text, opts = {}) {
     text: String(text),
     accountId: opts.accountId || 'default',
     principalId,
+    tag: opts.tag || '',
     timestamp: new Date().toISOString(),
   }, principalId)
 }
