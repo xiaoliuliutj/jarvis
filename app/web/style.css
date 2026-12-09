@@ -1566,7 +1566,9 @@ body.viewer-open { overflow: hidden; }
 
 /* ── attachment sheet ─────────────────────────────────────────────────── */
 
-.sheet {
+/* 注意：类名用 attach-sheet 而不是 sheet —— 「sheet」已被文件类型徽标
+   (.file-icon.sheet / .shelf-type.sheet) 使用，fixed 定位会污染那些图标。 */
+.attach-sheet {
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -1574,7 +1576,7 @@ body.viewer-open { overflow: hidden; }
   flex-direction: column;
   justify-content: flex-end;
 }
-.sheet.hidden { display: none !important; }
+.attach-sheet.hidden { display: none !important; }
 .sheet-backdrop {
   position: absolute;
   inset: 0;
