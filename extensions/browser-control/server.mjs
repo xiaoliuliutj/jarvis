@@ -2,6 +2,8 @@
 // 插件 WebSocket → 127.0.0.1:9377；本喵(或其他本地进程) HTTP → 127.0.0.1:9378
 // 安全：只绑定回环地址；WS 只接受 chrome-extension:// 来源；HTTP 拒绝浏览器跨域 Origin。
 import http from 'http';
+import fs from 'fs';
+import pathMod from 'path';
 import { WebSocketServer } from 'ws';
 
 const WS_PORT = 9377;
@@ -68,6 +70,23 @@ function callExtension(action, params = {}, timeoutMs = DEFAULT_TIMEOUT) {
   });
 }
 
+/**
+ * 截图自动落盘：dataUrl → 本地文件，只把路径返回给调用方。
+ * 避免 1MB+ 的 base64 字符串进入模型上下文（token 从 ~30 万降到 ~20）。
+ */
+function persistShot(result, params = {}) {
+  if (!result || !result.dataUrl) return result;
+  try {
+    const b64 = String(result.dataUrl).replace(/^data:image\/\w+;base64,/, '');
+    const outPath = params.path || pathMod.join('E:/Jarvis/extensions/browser-control/shots', `shot-${Date.now()}.png`);
+    fs.mkdirSync(pathMod.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
+    return { tabId: result.tabId, path: outPath };
+  } catch {
+    return result; // 落盘失败退回原样，不阻断调用
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const send = (code, obj) => {
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -106,7 +125,7 @@ const server = http.createServer(async (req, res) => {
       if (!action) return send(400, { ok: false, error: 'MISSING_ACTION' });
       try {
         const result = await callExtension(action, params || {}, timeoutMs || DEFAULT_TIMEOUT);
-        send(200, { ok: true, result });
+        send(200, { ok: true, result: persistShot(result, params || {}) });
       } catch (err) {
         const msg = String(err && err.message ? err.message : err);
         const code = msg.startsWith('EXT_NOT_CONNECTED') ? 503 : msg.startsWith('TIMEOUT') ? 504 : 500;
