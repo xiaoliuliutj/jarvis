@@ -369,6 +369,10 @@
 }'></textarea>
         </label>
         <p class="hint">整段 JSON 会加密保存，不拆分字段；兼容 Claude Code settings 格式（env.ANTHROPIC_* / model）。编辑时留空表示保持原配置。</p>
+        <label>上下文窗口（tokens，留空 = 模型默认）
+          <input id="modelContextWindow" type="number" min="100000" max="1000000" step="1000" placeholder="例如 500000" />
+        </label>
+        <p class="hint">只影响上下文条的显示上限、自动压缩阈值和记忆预算，不会改动上面的 JSON / token。</p>
       </div>
 
       <div id="modelFields" class="hidden">

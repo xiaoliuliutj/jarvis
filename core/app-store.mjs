@@ -280,6 +280,12 @@ export function listModels(principalId) {
     .map(m => publicModel(principalId, m))
 }
 
+function normalizeContextWindow(value) {
+  if (value === undefined || value === null || value === '') return 0
+  const n = Math.round(Number(value))
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
 export function upsertModel(principalId, input = {}) {
   const capability = CAPABILITIES.has(input.capability) ? input.capability : 'chat'
   const models = readModels(principalId)
@@ -304,6 +310,9 @@ export function upsertModel(principalId, input = {}) {
       raw: true,
       enabled: input.enabled !== undefined ? !!input.enabled : (existing.enabled !== false),
       priority: Number.isFinite(Number(input.priority)) ? Number(input.priority) : (existing.priority || 0),
+      contextWindow: input.contextWindow === undefined
+        ? (existing.contextWindow || 0)
+        : normalizeContextWindow(input.contextWindow),
       createdAt: existing.createdAt || nowIso(),
       updatedAt: nowIso(),
     }
@@ -322,6 +331,9 @@ export function upsertModel(principalId, input = {}) {
       name: String(input.name || existing.name || 'LLM 配置').slice(0, 80),
       enabled: input.enabled !== undefined ? !!input.enabled : (existing.enabled !== false),
       priority: Number.isFinite(Number(input.priority)) ? Number(input.priority) : (existing.priority || 0),
+      contextWindow: input.contextWindow === undefined
+        ? (existing.contextWindow || 0)
+        : normalizeContextWindow(input.contextWindow),
       updatedAt: nowIso(),
     }
     if (existingIndex >= 0) models.models[existingIndex] = entry
@@ -343,6 +355,9 @@ export function upsertModel(principalId, input = {}) {
     params: (input.params && typeof input.params === 'object') ? input.params : (existing.params || {}),
     enabled: input.enabled !== undefined ? !!input.enabled : (existing.enabled !== false),
     priority: Number.isFinite(Number(input.priority)) ? Number(input.priority) : (existing.priority || 0),
+    contextWindow: input.contextWindow === undefined
+      ? (existing.contextWindow || 0)
+      : normalizeContextWindow(input.contextWindow),
     createdAt: existing.createdAt || nowIso(),
     updatedAt: nowIso(),
   }
@@ -390,6 +405,7 @@ export function getChatRuntime(principalId) {
         name: model.name,
         raw: true,
         rawConfig,
+        contextWindow: normalizeContextWindow(model.contextWindow),
       }
     }
   }
@@ -405,6 +421,7 @@ export function getChatRuntime(principalId) {
       model: model.model,
       authMode: model.authMode || 'both',
       apiKey,
+      contextWindow: normalizeContextWindow(model.contextWindow),
     }
   }
   return null

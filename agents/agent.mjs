@@ -329,6 +329,21 @@ export async function* run(prompt, options = {}) {
           console.warn('[agent] context usage returned empty')
         }
 
+        // 模型配置页单独保存的窗口额度优先用于展示，保证上下文条与自动压缩阈值一致。
+        const configuredWindow = Number(agentEnv?.CLAUDE_CODE_AUTO_COMPACT_WINDOW) || 0
+        const effectiveWindow = configuredWindow >= 100000 && configuredWindow <= 1000000 ? configuredWindow : 0
+        if (effectiveWindow && contextUsage) {
+          const total = Number(contextUsage.totalTokens) || 0
+          contextUsage = {
+            ...contextUsage,
+            maxTokens: effectiveWindow,
+            rawMaxTokens: effectiveWindow,
+            percentage: total
+              ? total / effectiveWindow * 100
+              : (Number(contextUsage.percentage) || 0),
+          }
+        }
+
         const hasUsedContext = !!(contextUsage?.categories || []).some(category => (
           category
           && category.kind !== 'free'
@@ -340,13 +355,13 @@ export async function* run(prompt, options = {}) {
           const contextTokens = (Number(usage.input_tokens) || 0)
             + (Number(usage.cache_read_input_tokens) || 0)
             + (Number(usage.cache_creation_input_tokens) || 0)
-          const configuredWindow = Number(agentEnv?.CLAUDE_CODE_AUTO_COMPACT_WINDOW) || AUTO_COMPACT_WINDOW
+          const fallbackWindow = effectiveWindow || AUTO_COMPACT_WINDOW
           let maxTokens = Math.max(
             0,
             ...Object.values(msg.modelUsage || {}).map(item => Number(item?.contextWindow) || 0),
           )
-          if (configuredWindow >= 100000 && configuredWindow <= 1000000) {
-            maxTokens = configuredWindow
+          if (fallbackWindow >= 100000 && fallbackWindow <= 1000000) {
+            maxTokens = fallbackWindow
           }
           if (!maxTokens) maxTokens = 1000000
           const hints = contextHints || {}

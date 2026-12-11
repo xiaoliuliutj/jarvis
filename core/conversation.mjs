@@ -123,8 +123,12 @@ function resolveChatModel({ principalId, principal }) {
     activeModel = userModel?.model || (canUseGlobal ? getModel() : '')
     agentEnv = canUseGlobal ? getAgentEnv() : {}
   }
-  // 上下文窗口按模型配置/模型能力决定，不在这里强制覆盖。
-  // 模型支持 1M 就用 1M；配置里没有就沿用模型/SDK 的默认值。
+  // 上下文窗口优先用模型配置页里单独保存的 contextWindow（非敏感字段），
+  // 不用改原始 JSON；没配置就沿用原始 JSON / 全局配置 / 模型默认值。
+  const contextWindow = Number(userModel?.contextWindow) || 0
+  if (contextWindow >= 100000 && contextWindow <= 1000000) {
+    agentEnv = { ...agentEnv, CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(contextWindow) }
+  }
   if (!apiKey) {
     return {
       error: userModel

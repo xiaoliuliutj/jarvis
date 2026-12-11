@@ -225,6 +225,7 @@
     modelCapability: $('modelCapability'),
     modelChatBox: $('modelChatBox'),
     modelConfigText: $('modelConfigText'),
+    modelContextWindow: $('modelContextWindow'),
     modelFields: $('modelFields'),
     modelName: $('modelName'),
     modelProvider: $('modelProvider'),
@@ -5201,6 +5202,12 @@
       main.appendChild(name)
       main.appendChild(sub)
       main.appendChild(key)
+      if (model.contextWindow) {
+        const windowLine = document.createElement('div')
+        windowLine.className = 'model-sub'
+        windowLine.textContent = `上下文窗口：${formatTokens(model.contextWindow)} tokens`
+        main.appendChild(windowLine)
+      }
       card.appendChild(main)
 
       const actions = document.createElement('div')
@@ -5306,6 +5313,7 @@
     el.modelId.value = model?.model || ''
     el.modelApiKey.value = ''
     el.modelEnabled.checked = model ? model.enabled !== false : true
+    el.modelContextWindow.value = model?.contextWindow || ''
     el.modelTestResult.textContent = ''
     if (model?.raw) {
       el.modelConfigText.value = ''
@@ -5348,6 +5356,12 @@
     const capability = el.modelCapability.value
     let body
     if (capability === 'chat') {
+      const contextWindowText = (el.modelContextWindow?.value || '').trim()
+      const contextWindow = contextWindowText ? Math.round(Number(contextWindowText)) : 0
+      if (contextWindowText && (!Number.isFinite(contextWindow) || contextWindow < 100000 || contextWindow > 1000000)) {
+        el.modelTestResult.textContent = '上下文窗口需在 100000–1000000 tokens 之间'
+        return
+      }
       const rawText = (el.modelConfigText.value || '').trim()
       const existing = state.models.find(m => m.id === state.editingModelId)
       if (!rawText) {
@@ -5356,7 +5370,7 @@
           return
         }
         // 编辑已有原始配置：留空只更新元数据，保留原配置
-        body = { capability: 'chat', name: existing.name, enabled: existing.enabled }
+        body = { capability: 'chat', name: existing.name, enabled: existing.enabled, contextWindow }
       } else {
         let parsed
         try {
@@ -5373,6 +5387,7 @@
           capability: 'chat',
           rawConfig: parsed,
           name: parsed.name || parsed.model || existing?.name || 'LLM 配置',
+          contextWindow,
         }
       }
     } else {
