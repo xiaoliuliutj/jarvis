@@ -31,7 +31,10 @@ agents/tools/_reload.signal
 
 # ── computer-use 浏览器 profile 与运行产物（含登录态/截图，不入库） ──
 tools/computer-use/profile/
-tools/computer-use/shot.png
+tools/computer-use/*.png
+# ── 本地运行时 / 第三方二进制 / 截图产物 ───────────────
+tools/redis/
+extensions/browser-control/shots/
 
 # ── 环境变量文件 ──────────────────────────────────────
 .env
