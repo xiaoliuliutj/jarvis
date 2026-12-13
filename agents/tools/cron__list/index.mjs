@@ -15,6 +15,11 @@ const role = process.env.JARVIS_ROLE
 const server = new McpServer({ name: 'cron__list', version: '2.0.0' })
 
 function scheduleText(s = {}) {
+  if (s.at !== undefined) {
+    const d = new Date(Number(s.at))
+    const pad = (n) => String(n).padStart(2, '0')
+    return `一次性 ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
   if (s.idleHours !== undefined) {
     let refire = ''
     if (s.refireHoursMin !== undefined) refire = `，之后每${s.refireHoursMin}-${s.refireHoursMax ?? s.refireHoursMin}小时`

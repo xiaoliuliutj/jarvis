@@ -10,7 +10,7 @@
 import fs from 'fs'
 import path from 'path'
 import { listPrincipals } from './principals.mjs'
-import { readCrons } from './user-store.mjs'
+import { readCrons, writeCrons } from './user-store.mjs'
 import { sleepWindow } from './mood.mjs'
 import { principalDir, ensureDir } from './paths.mjs'
 
@@ -64,6 +64,27 @@ export function claimMinuteSlot(principalId, taskId, minuteKey) {
 }
 
 /**
+ * 一次性触发（行程节点唤醒）：schedule.at = 毫秒时间戳。
+ * 到点触发一次，触发后由调度器删除任务。
+ */
+export function isAtDue(schedule, now = Date.now()) {
+  if (!schedule || schedule.at === undefined) return false
+  const at = Number(schedule.at)
+  if (!Number.isFinite(at)) return false
+  return now >= at
+}
+
+/**
+ * 一次性任务是否过期太久（默认 2 小时）：过期的不补发，直接丢弃。
+ * 避免 App 中午没开、晚上启动时突然补问「到站了吗」。
+ */
+export function isAtExpired(schedule, now = Date.now(), maxLateMs = 2 * 3600_000) {
+  const at = Number(schedule?.at)
+  if (!Number.isFinite(at)) return false
+  return now - at > maxLateMs
+}
+
+/**
  * 是否处于安静时段（不打扰）。支持跨午夜，如 { start: 22, end: 8 }。
  */
 export function inQuietHours(quiet, date = new Date()) {
@@ -105,6 +126,20 @@ export function nextIdleFireAt(schedule, now = Date.now()) {
 }
 
 /**
+ * 删除一次性任务（触发或过期后清理）。
+ * 只在这一处写 crons.json，避免和任务编辑并发时互相覆盖。
+ */
+function removeOneShotTask(principalId, taskId) {
+  try {
+    const list = readCrons(principalId)
+    const next = list.filter(t => t.id !== taskId)
+    if (next.length !== list.length) writeCrons(principalId, next)
+  } catch (err) {
+    console.error(`[cron] 清理一次性任务失败 ${principalId}/${taskId}:`, err.message)
+  }
+}
+
+/**
  * @param {object} opts
  * @param {string[]|null} opts.principalIds  只处理这些 principal；null = 全部
  * @param {(principal, task) => Promise<object>} opts.runTask
@@ -142,7 +177,18 @@ export function startCronManager({
         const key = `${principal.id}:${task.id}`
 
         let due = false
-        if (task.schedule?.idleHours) {
+        if (task.schedule?.at !== undefined) {
+          // 一次性节点唤醒：到点触发一次；无论是否真的发消息，任务都删掉。
+          // 过期超过 2 小时不补发（App 可能中途没开），安静时段也不打扰。
+          const nowMs = Date.now()
+          if (!isAtDue(task.schedule, nowMs)) continue
+          removeOneShotTask(principal.id, task.id)
+          if (isAtExpired(task.schedule, nowMs)) continue
+          if (task.schedule.quietHours && inQuietHours(task.schedule.quietHours, now)) continue
+          if (!claimMinuteSlot(principal.id, task.id, minuteKey)) continue
+          fired.add(key)
+          due = true
+        } else if (task.schedule?.idleHours) {
           // 空闲触发：多久没见到主人（用户互动）才触发
           due = isIdleDue(task.schedule, {
             now: Date.now(),
