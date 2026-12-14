@@ -73,7 +73,8 @@ const fileRegistry = new Map() // fileId -> { filePath, fileName }
 const rateBuckets = new Map()  // deviceId -> number[]
 const principalClients = new Map() // principalId -> Set<WebSocket>
 const runningTurns = new Map()     // principalId -> { state, tool, text, since, pending }
-const nativeRequests = new Map()   // requestId -> { principalId, clientId, resolve, timer }
+const nativeRequests = new Map()   // requestId -> { principalId, clientId, via, tool, payload, timeoutMs, resolve, timer }
+const REDISPATCHABLE_NATIVE_TOOLS = new Set(['android_sms', 'android_location'])
 const CLIENT_HISTORY_TTL = 24 * 3600_000
 let keepAliveTimer = null
 
@@ -303,6 +304,52 @@ function nativeClientSupportsTools(userAgent) {
   return score >= 204 // 0.2.4+
 }
 
+function armNativeRequestTimer(requestId, pending, requests = nativeRequests) {
+  pending.timer = setTimeout(() => {
+    requests.delete(requestId)
+    logWarn('app.native_tool.timeout', '', { principalId: pending.principalId, tool: pending.tool, requestId })
+    pending.resolve({ ok: false, error: '手机执行超时' })
+  }, pending.timeoutMs)
+}
+
+/**
+ * 后台服务（NotifyService）重连时，把仍挂在网页连接上、尚未返回的只读原生工具请求转投过去。
+ * 网页连接在锁屏/切后台时可能被系统挂起（WS 仍显示在线却不处理消息），
+ * 服务重连后可以立刻执行这些只读请求，避免白等超时把结果吞掉。
+ */
+export function redispatchPendingNativeRequests(ws, opts = {}) {
+  const requests = opts.requests || nativeRequests
+  const supportsTools = opts.supportsTools || nativeClientSupportsTools
+  const log = opts.log || logInfo
+  const reschedule = opts.reschedule || armNativeRequestTimer
+  if (!ws || !ws.isNative || !ws.principalId || ws.readyState !== 1) return 0
+  if (!supportsTools(ws.userAgent)) return 0
+  let count = 0
+  for (const [requestId, pending] of requests) {
+    if (!pending || pending.principalId !== ws.principalId) continue
+    if (pending.clientId === ws.clientId) continue
+    if (pending.via !== 'web') continue
+    if (!REDISPATCHABLE_NATIVE_TOOLS.has(pending.tool)) continue
+    try {
+      ws.send(JSON.stringify(pending.payload))
+    } catch {
+      continue
+    }
+    clearTimeout(pending.timer)
+    pending.clientId = ws.clientId
+    pending.via = 'service'
+    reschedule(requestId, pending, requests)
+    log('app.native_tool.redispatch', '', {
+      principalId: pending.principalId,
+      tool: pending.tool,
+      requestId,
+      via: 'service',
+    })
+    count++
+  }
+  return count
+}
+
 /**
  * 向手机发起一个原生工具调用，并等待 native_tool_result。
  * 优先 NotifyService 后台连接（0.2.4+），其次网页连接。
@@ -339,17 +386,17 @@ export function callNativeTool(principalId, tool, args = {}, opts = {}) {
   })
 
   return new Promise(resolve => {
-    const timer = setTimeout(() => {
-      nativeRequests.delete(requestId)
-      logWarn('app.native_tool.timeout', '', { principalId: pid, tool: name, requestId })
-      resolve({ ok: false, error: '手机执行超时' })
-    }, timeoutMs)
-    nativeRequests.set(requestId, {
+    const entry = {
       principalId: pid,
       clientId: target.clientId,
+      via: target.native ? 'service' : 'web',
+      tool: name,
+      payload,
+      timeoutMs,
       resolve,
-      timer,
-    })
+    }
+    armNativeRequestTimer(requestId, entry)
+    nativeRequests.set(requestId, entry)
   })
 }
 
@@ -1433,6 +1480,9 @@ function setupWs(httpServer) {
         else if (msg?.type === 'native_tool_result') handleNativeToolResult(ws, msg)
       } catch {}
     })
+
+    // 通知服务重连时，接管仍挂在可能被挂起的网页连接上的只读原生工具请求。
+    try { redispatchPendingNativeRequests(ws) } catch (err) { logError('app.native_tool.redispatch_failed', err?.message || String(err)) }
 
     ws.on('close', () => {
       for (const [requestId, pending] of nativeRequests) {
