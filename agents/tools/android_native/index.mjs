@@ -54,16 +54,25 @@ const SCHEMAS = {
   },
 }
 
+// 手机定位 fresh=true 时 App 端最多等 8 秒拿新位置，熄屏/后台时系统调度再加几秒，
+// 实测成功响应最长约 14 秒；短信列表在后台读取也可能到 13 秒。按工具给足超时，其余工具默认 15 秒。
+const TOOL_TIMEOUT_MS = {
+  android_location: 28000,
+  android_sms: 25000,
+}
+const DEFAULT_TIMEOUT_MS = 15000
+
 async function callBridge(tool, args) {
   if (!bridgeUrl || !internalToken) throw new Error('Bridge 内部通道未配置')
+  const timeoutMs = TOOL_TIMEOUT_MS[tool] || DEFAULT_TIMEOUT_MS
   const res = await fetch(`${bridgeUrl}/internal/native-tool`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       'x-jarvis-internal-token': internalToken,
     },
-    body: JSON.stringify({ principalId, tool, args, timeoutMs: 15000 }),
-    signal: AbortSignal.timeout(20000),
+    body: JSON.stringify({ principalId, tool, args, timeoutMs }),
+    signal: AbortSignal.timeout(timeoutMs + 7000),
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok || !data.ok) throw new Error(data.error || `手机执行失败（HTTP ${res.status}）`)
