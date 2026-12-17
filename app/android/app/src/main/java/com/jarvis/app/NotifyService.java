@@ -139,6 +139,12 @@ public class NotifyService extends Service {
         return serviceRunning;
     }
 
+    /**
+     * 链式看门狗：每次只排一个 15 分钟后的单次闹钟 → 触发 BootReceiver → 拉起服务 →
+     * onStartCommand 再排下一次。优先 setExactAndAllowWhileIdle（需 SCHEDULE_EXACT_ALARM 授权，
+     * Doze 下限频约 9 分钟一次，15 分钟没问题）；没授权就退回 setAndAllowWhileIdle。
+     * 旧版用 setInexactRepeating，会被 Doze/省电策略大幅延后，所以换成单次链式。
+     */
     private void scheduleWatchdog() {
         try {
             AlarmManager manager = (AlarmManager) getSystemService(ALARM_SERVICE);
@@ -147,11 +153,19 @@ public class NotifyService extends Service {
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pending = PendingIntent.getBroadcast(this, WATCHDOG_REQUEST, intent, flags);
-            manager.setInexactRepeating(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + WATCHDOG_INTERVAL,
-                    WATCHDOG_INTERVAL,
-                    pending);
+            long triggerAt = SystemClock.elapsedRealtime() + WATCHDOG_INTERVAL;
+            boolean exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms();
+            if (exact) {
+                try {
+                    manager.setExactAndAllowWhileIdle(
+                            AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending);
+                    return;
+                } catch (SecurityException ignored) {
+                    // 精确闹钟授权被撤销时退回非精确
+                }
+            }
+            manager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending);
         } catch (Exception ignored) {
         }
     }

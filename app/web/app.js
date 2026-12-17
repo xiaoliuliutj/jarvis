@@ -194,9 +194,11 @@
     notifyToggle: $('notifyToggle'),
     notifyTestBtn: $('notifyTestBtn'),
     batteryStatus: $('batteryStatus'),
+    exactAlarmStatus: $('exactAlarmStatus'),
     openBatteryBtn: $('openBatteryBtn'),
     openStartupBtn: $('openStartupBtn'),
     openNotifySettingsBtn: $('openNotifySettingsBtn'),
+    openExactAlarmBtn: $('openExactAlarmBtn'),
     openAppSettingsBtn: $('openAppSettingsBtn'),
     testModeToggle: $('testModeToggle'),
     updateSection: $('updateSection'),
@@ -1314,6 +1316,15 @@
           : '未忽略'
       } catch {
         el.batteryStatus.textContent = '—'
+      }
+    }
+    if (el.exactAlarmStatus) {
+      try {
+        el.exactAlarmStatus.textContent = typeof bridge.canScheduleExactAlarms === 'function'
+          ? (bridge.canScheduleExactAlarms() ? '已允许（15 分钟看门狗准点）' : '未允许（看门狗可能延迟）')
+          : '—'
+      } catch {
+        el.exactAlarmStatus.textContent = '—'
       }
     }
   }
@@ -5482,6 +5493,9 @@
   }
   if (el.openNotifySettingsBtn) {
     el.openNotifySettingsBtn.addEventListener('click', () => openNativeSettings('openNotificationSettings'))
+  }
+  if (el.openExactAlarmBtn) {
+    el.openExactAlarmBtn.addEventListener('click', () => openNativeSettings('openExactAlarmSettings'))
   }
   if (el.openAppSettingsBtn) {
     el.openAppSettingsBtn.addEventListener('click', () => openNativeSettings('openAppSettings'))

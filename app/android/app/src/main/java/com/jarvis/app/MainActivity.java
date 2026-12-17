@@ -3,6 +3,7 @@ package com.jarvis.app;
 import android.Manifest;
 import android.animation.ObjectAnimator;
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.DownloadManager;
 import android.app.PendingIntent;
 import android.content.ComponentName;
@@ -977,6 +978,28 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                     openAppSettings();
                 }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean canScheduleExactAlarms() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
+            AlarmManager manager = (AlarmManager) getSystemService(ALARM_SERVICE);
+            return manager != null && manager.canScheduleExactAlarms();
+        }
+
+        @JavascriptInterface
+        public void openExactAlarmSettings() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                Uri.parse("package:" + getPackageName())));
+                        return;
+                    } catch (Exception ignored) {
+                    }
+                }
+                openAppSettings();
             });
         }
 
