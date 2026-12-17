@@ -196,7 +196,7 @@
   },
   {
     "name": "state",
-    "description": "Jarvis 心情状态机：event 按事件表触发状态变化（被夸/被凶/抓尾巴等）、set 直接设置属性（mood/energy/affection）、get 查看当前状态、reload 重新加载 core/state-machine.json 定义",
+    "description": "Jarvis 心情状态机：event 按事件表触发状态变化（被夸/被凶/抓尾巴/被叫起来干活等）、set 直接设置属性（mood/energy/affection）、get 查看当前状态、reload 重新加载 core/state-machine.json 定义",
     "enabled": true,
     "createdAt": "2026-12-17T15:20:00.000Z",
     "version": "1.0.0",

@@ -114,6 +114,47 @@ test('夜间打断：睡眠中聊天计数并扣属性，状态带睡眠被打�
   }
 })
 
+test('睡眠时段叫起来干活：wake_for_work 撤销打断并切为醒着，sleep_again 回笼觉', () => {
+  const id = newPrincipal()
+  try {
+    const now = new Date(2026, 11, 17, 3, 0, 0) // 必在睡眠窗口内
+    writeState(id, baseState({ mood: 0, energy: 80 }))
+    // 这一轮进来先被当成夜间打断（和真实 prepareState 一致）
+    const p = prepareState(id, { isChat: true, now })
+    assert.equal(p.state.nightInterruptions, 1)
+    assert.equal(p.state.mood, -0.5)
+    assert.match(p.line, /wake_for_work/) // 状态卡里应给出睡眠时段处理协议
+
+    // 模型判断是干活 → 切醒着，打断计罚被撤销
+    const woke = stateEvent(id, 'wake_for_work', { now: new Date(now.getTime() + 5000) })
+    assert.equal(woke.state.workAwake, true)
+    assert.equal(woke.state.nightInterruptions, 0)
+    assert.ok(Math.abs(woke.state.mood) < 1e-6, `mood=${woke.state.mood}`)
+    assert.ok(Math.abs(woke.state.energy - 80) < 1e-6, `energy=${woke.state.energy}`)
+    assert.ok(woke.view.modifiers.some(m => m.id === 'work_awake'))
+    assert.ok(!woke.view.modifiers.some(m => m.id === 'sleeping'))
+    assert.ok(!woke.state.events.some(e => e.name === 'night_interrupt'))
+    assert.equal(woke.state.events.at(-1).name, 'wake_for_work')
+
+    // 干活期间继续对话：不再算夜间打断
+    const p2 = prepareState(id, { isChat: true, now: new Date(now.getTime() + 60_000) })
+    assert.equal(p2.state.nightInterruptions, 0)
+    assert.ok(Math.abs(p2.state.mood) < 1e-6, `mood=${p2.state.mood}`)
+    assert.ok(p2.view.modifiers.some(m => m.id === 'work_awake'))
+    assert.match(p2.line, /sleep_again/)
+
+    // 干完活回笼觉
+    const back = stateEvent(id, 'sleep_again', { now: new Date(now.getTime() + 120_000) })
+    assert.equal(back.state.workAwake, false)
+    assert.ok(back.state.napAt)
+    assert.ok(back.view.modifiers.some(m => m.id === 'nap'))
+    assert.ok(!back.view.modifiers.some(m => m.id === 'work_awake'))
+    assert.equal(back.view.special, '回笼觉')
+  } finally {
+    cleanup(id)
+  }
+})
+
 test('起床结算：睡醒回精力 + 心情增加（随机固定）', () => {
   const id = newPrincipal()
   const realRandom = Math.random

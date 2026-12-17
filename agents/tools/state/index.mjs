@@ -20,7 +20,7 @@ const server = new McpServer({ name: 'state', version: '1.0.0' })
 
 server.tool(
   'state',
-  'Jarvis 心情状态机：action=event 按事件表触发状态变化；set 直接设置属性（mood/energy/affection）；get 查看当前状态；reload 重新加载 core/state-machine.json 定义。常用事件：praise 被夸/感谢、care 关心、apologize 道歉/哄、headpat 摸头、gift 投喂/礼物、fun_chat 有趣话题/陪玩、promise_kept 兑现承诺、scold 被凶、command 命令式催促、tail_grab 抓尾巴、tease 被逗、boring 反复无聊问题、dirty 嫌脏、jealous 吃醋、wronged 被冤枉、broken_promise 违诺、ignored 被冷落、night_interrupt 夜间打断。本轮有明确情绪事件时调用一次 event；普通任务不用调用。',
+  'Jarvis 心情状态机：action=event 按事件表触发状态变化；set 直接设置属性（mood/energy/affection）；get 查看当前状态；reload 重新加载 core/state-machine.json 定义。常用事件：praise 被夸/感谢、care 关心、apologize 道歉/哄、headpat 摸头、gift 投喂/礼物、fun_chat 有趣话题/陪玩、promise_kept 兑现承诺、scold 被凶、command 命令式催促、tail_grab 抓尾巴、tease 被逗、boring 反复无聊问题、dirty 嫌脏、jealous 吃醋、wronged 被冤枉、broken_promise 违诺、ignored 被冷落、night_interrupt 夜间打断、wake_for_work 睡眠时段被叫起来干活（切为醒着并撤销打断计罚）、sleep_again 干完活回到回笼觉。本轮有明确情绪事件时调用一次 event；普通任务不用调用。睡眠时段收到工作事务：先 event=wake_for_work 再干活，干完 event=sleep_again；闲聊/玩耍则不用切醒着。',
   {
     action: z.enum(['event', 'set', 'get', 'reload']).describe('要执行的操作'),
     name: z.string().optional().describe('event 专用：事件名，例如 praise'),

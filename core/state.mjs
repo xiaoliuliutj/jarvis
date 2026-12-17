@@ -116,6 +116,8 @@ function defaultState(def) {
     nightInterruptions: 0,
     lastWakeupAt: null,
     grumpyUntil: null,
+    workAwake: false,
+    napAt: null,
     driftTrend: 0,
     driftTrendUntil: null,
     lastDriftAt: null,
@@ -137,6 +139,8 @@ function normalizeState(raw, def) {
   s.energy = clampAttr('energy', s.energy, def)
   s.affection = clampAttr('affection', s.affection, def)
   s.nightInterruptions = Math.max(0, Number(s.nightInterruptions) || 0)
+  s.workAwake = s.workAwake === true
+  s.napAt = s.napAt || null
   s.driftTrend = s.driftTrend === 1 || s.driftTrend === -1 ? s.driftTrend : 0
   s.events = Array.isArray(s.events) ? s.events.slice(-20) : []
   s.lastHints = Array.isArray(s.lastHints) ? s.lastHints.slice(-8) : []
@@ -222,6 +226,8 @@ function settleWakeup(state, now, def) {
   state.lastEnergyAt = new Date(wake).toISOString()
   state.nightInterruptions = 0
   state.lastInterruptAt = null
+  state.workAwake = false
+  state.napAt = null
   state.grumpyUntil = (naturalBad || interruptions >= 2)
     ? new Date(now.getTime() + randBetween(ws.grumpyMinMin ?? 20, ws.grumpyMaxMin ?? 40) * MINUTE).toISOString()
     : null
@@ -362,7 +368,8 @@ function applyEffects(state, name, ev, now, note, def) {
 }
 
 function settleInterrupt(state, now, isChat, def) {
-  if (!isChat || !isSleeping(now, def)) return false
+  // 被叫起来干活期间是醒着状态，不算睡眠打断
+  if (!isChat || state.workAwake || !isSleeping(now, def)) return false
   state.nightInterruptions = Math.max(0, Number(state.nightInterruptions) || 0) + 1
   state.lastInterruptAt = now.toISOString()
   const ev = def.events?.night_interrupt
@@ -429,8 +436,10 @@ export function evaluateState(state, now = new Date(), def = null) {
     const m = (d.modifiers || []).find(x => x.id === id)
     if (m) mods.push(m)
   }
-  const sleeping = isSleeping(now, d)
-  if (sleeping) pushMod('sleeping')
+  const inSleepWindow = isSleeping(now, d)
+  const sleeping = inSleepWindow && !state.workAwake
+  if (inSleepWindow && state.workAwake) pushMod('work_awake')
+  if (sleeping) pushMod(state.napAt ? 'nap' : 'sleeping')
   if (sleeping && Number(state.nightInterruptions) > 0) pushMod('sleep_interrupted')
   if (state.grumpyUntil && Date.parse(state.grumpyUntil) > now.getTime()) pushMod('grumpy')
   const hour = now.getHours()
@@ -445,9 +454,15 @@ export function evaluateState(state, now = new Date(), def = null) {
   if (mods.some(m => m.id === 'grumpy')) {
     special = '起床气'
     stateLabel = '没睡好，有点起床气'
+  } else if (mods.some(m => m.id === 'work_awake')) {
+    special = '醒着（被叫起来干活）'
+    stateLabel = '醒着（被叫起来干活）'
   } else if (mods.some(m => m.id === 'sleep_interrupted')) {
     special = '睡眠被打断'
     stateLabel = '睡眠被打断'
+  } else if (mods.some(m => m.id === 'nap')) {
+    special = '回笼觉'
+    stateLabel = '回笼觉'
   }
 
   return {
@@ -501,6 +516,14 @@ export function buildStateCard(state, view, { isChat = true, hints = [], recentA
   if (view.primaryModifier?.guidance) guidance.push(view.primaryModifier.guidance)
   if (view.affectionLevel?.hint) guidance.push(`亲密度：${view.affectionLevel.hint}`)
   lines.push(`表现：${guidance.filter(Boolean).join('；')}`)
+
+  // 睡眠时段协议：叫干活→切醒着；闲聊→照睡
+  if (isChat && view.modifiers.some(m => m.id === 'sleeping' || m.id === 'nap')) {
+    lines.push('睡眠时段处理：如果主人这轮是叫你干活（工作事务）→ 先调用 state 工具 event=wake_for_work 切为醒着，再正常干活，干完活调用 event=sleep_again 回到回笼觉；如果只是闲聊/玩耍 → 按睡眠状态直接哈气拒绝，不要切醒着。')
+  }
+  if (isChat && view.modifiers.some(m => m.id === 'work_awake')) {
+    lines.push('醒着（干活）状态：主人把你叫起来干活了，正常干活；这轮活干完、没有后续任务时调用 state 工具 event=sleep_again 回到回笼觉。')
+  }
 
   const events = Array.isArray(state.events) ? state.events.slice().reverse().slice(0, 3) : []
   if (events.length) {
@@ -574,6 +597,28 @@ function summarizeAfter(state, view) {
   return `心情 ${view.moodState.label}（${mood >= 0 ? '+' : ''}${mood.toFixed(1)}）｜精力 ${Math.round(state.energy)}/100｜亲密度 ${Math.round(state.affection)}/100（${view.affectionLevel?.label || ''}）`
 }
 
+/**
+ * 睡眠时段被叫起来干活：撤销本轮的夜间打断（属"叫醒干活"不算被打扰），切到醒着。
+ * 只撤销最近 10 分钟内自己刚加上的那一条 night_interrupt。
+ */
+function revertRecentInterrupt(state, now, def) {
+  const events = state.events || []
+  const last = events[events.length - 1]
+  if (last && last.name === 'night_interrupt') {
+    const at = Date.parse(last.at || '')
+    if (Number.isFinite(at) && now.getTime() - at <= 10 * MINUTE) {
+      for (const [attr, delta] of Object.entries(last.effects || {})) {
+        if (['mood', 'energy', 'affection'].includes(attr)) {
+          state[attr] = clampAttr(attr, (Number(state[attr]) || 0) - Number(delta), def)
+        }
+      }
+      state.events = events.slice(0, -1)
+    }
+  }
+  state.nightInterruptions = 0
+  state.lastInterruptAt = null
+}
+
 export function stateEvent(principalId, name, { note = '', now = new Date() } = {}) {
   const def = readDefinition()
   const ev = def.events?.[name]
@@ -585,6 +630,21 @@ export function stateEvent(principalId, name, { note = '', now = new Date() } = 
   settleWakeup(state, now, def)
   settleEnergy(state, now, def)
   settleDrift(state, now, def)
+
+  if (name === 'wake_for_work' && isSleeping(now, def)) {
+    revertRecentInterrupt(state, now, def)
+    state.workAwake = true
+    state.napAt = null
+  } else if (name === 'sleep_again') {
+    if (isSleeping(now, def) && state.workAwake) {
+      state.workAwake = false
+      state.napAt = now.toISOString()
+    } else if (!isSleeping(now, def)) {
+      state.workAwake = false
+      state.napAt = null
+    }
+  }
+
   applyEffects(state, name, ev, now, note || null, def)
   state.updatedAt = now.toISOString()
   writeState(principalId, state)
