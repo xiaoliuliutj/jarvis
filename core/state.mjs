@@ -86,15 +86,16 @@ export function wakeTimeOn(day = new Date(), def = null) {
 }
 
 /**
- * 没有"晚上干活"安排时的默认入睡时刻：当天 00:00 起 defaultStartSpanMin（默认 30）分钟内随机。
- * 即「主人不找本喵 → 00:00–00:30 之间睡」。
+ * 没有"晚上干活"安排时的默认入睡时刻：前一晚 defaultStartHour（默认 23）点起
+ * defaultStartSpanMin（默认 30）分钟内随机。即「主人不找本喵 → 23:00–23:30 之间睡」。
  */
 function defaultSleepStartOn(day, def) {
   const sr = def.rules?.sleep || {}
   const { base } = wakeTimeOn(day, def)
+  const hour = Number(sr.defaultStartHour ?? 23)
   const span = Number(sr.defaultStartSpanMin ?? 30)
-  return base.getTime()
-    + (Number(sr.bedStartHour) || 0) * HOUR
+  return base.getTime() - 24 * HOUR
+    + hour * HOUR
     + hashRand(`sleep-default-${dayKey(base)}`) * span * MINUTE
 }
 

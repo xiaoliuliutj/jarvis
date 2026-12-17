@@ -151,7 +151,7 @@
   },
   "rules": {
     "sleep": {
-      "bedStartHour": 0,
+      "defaultStartHour": 23,
       "defaultStartSpanMin": 30,
       "workPlanFromHour": 0,
       "workWindDownMinMin": 5,

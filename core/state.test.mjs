@@ -382,7 +382,7 @@ test('越困睡眠预备时间越短，但不短于最小值', () => {
   }
 })
 
-test('白天干活不安排入睡；默认入睡窗口是 00:00-00:30', () => {
+test('白天干活不安排入睡；默认入睡窗口是前一晚 23:00-23:30', () => {
   const id = newPrincipal()
   try {
     writeState(id, baseState({ energy: 80, mood: 0 }))
@@ -391,9 +391,11 @@ test('白天干活不安排入睡；默认入睡窗口是 00:00-00:30', () => {
 
     const day = new Date(2026, 11, 18, 0, 10, 0)
     const { start, wake } = sleepWindow(day, def, readState(id, def))
-    assert.ok(start >= new Date(2026, 11, 18, 0, 0, 0).getTime())
-    assert.ok(start <= new Date(2026, 11, 18, 0, 30, 0).getTime())
+    assert.ok(start >= new Date(2026, 11, 17, 23, 0, 0).getTime())
+    assert.ok(start <= new Date(2026, 11, 17, 23, 30, 0).getTime())
     assert.equal(wake, wakeTimeOn(day, def).wake)
+    // 23:00 之后就是睡觉时间了
+    assert.equal(isSleeping(new Date(2026, 11, 17, 23, 40, 0), def, readState(id, def)), true)
   } finally {
     cleanup(id)
   }
