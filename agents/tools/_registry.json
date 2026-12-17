@@ -188,10 +188,10 @@
   },
   {
     "name": "video_understand",
-    "description": "视频理解：用 ffmpeg 从视频文件抽取关键帧（JPEG，带时间戳），返回画面路径供 Read 查看；支持均匀抽帧或固定间隔抽帧、起止时间和最大宽度；只抽画面，不做音频转写",
+    "description": "视频理解：用 ffmpeg 从视频文件抽取关键帧（JPEG，带时间戳）返回图片路径供 Read 查看；提供 question 时会把抽帧拼成拼图交给视觉大模型（智谱 GLM-4.6V-Flash / GLM-4V-Flash）分析并返回文字结论；支持均匀抽帧或固定间隔抽帧、起止时间和最大宽度；只处理画面，不做音频转写",
     "enabled": true,
     "createdAt": "2026-12-17T13:24:15.206Z",
-    "version": "1.0.0",
-    "summary": "视频抽帧看图理解内容"
+    "version": "1.1.0",
+    "summary": "视频抽帧 + 视觉模型理解内容"
   }
 ]

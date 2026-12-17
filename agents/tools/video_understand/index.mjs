@@ -1,17 +1,19 @@
 /**
- * 视频理解工具（基于 ffmpeg 抽帧）。
+ * 视频理解工具（ffmpeg 抽帧 + 可选视觉大模型分析）。
  *
- * 用 ffmpeg/ffprobe 读取视频元数据，并按时间均匀（或固定间隔）抽取若干关键帧
- * 保存为 JPEG，返回每帧的时间戳和文件路径；模型再用 Read 工具查看这些图片，
- * 从而"看懂"视频内容。只处理画面，不做音频转写。
+ * 流程：
+ *   1. ffprobe 读元数据（时长/分辨率/fps/编码/音轨）
+ *   2. ffmpeg 按时间均匀或固定间隔抽帧（JPEG），保存到
+ *      userdata/<principal>/files/video-frames/<批次>/（保留 7 天、最近 30 批）
+ *   3. 返回每帧时间戳和路径，模型可直接用 Read 查看图片；
+ *      如果传了 question，还会把抽出的帧拼成一张拼图，交给视觉大模型
+ *      （智谱 GLM-4.6V-Flash，忙时自动退到 GLM-4V-Flash）分析并返回文字结论。
+ *   只处理画面，不做音频转写。
  *
  * ffmpeg / ffprobe 查找顺序：
- *   1. process.env.JARVIS_FFMPEG_DIR 目录下的 ffmpeg / ffprobe
- *   2. 项目自带 tools/ffmpeg/bin/ffmpeg.exe / ffprobe.exe
- *   3. 系统 PATH 中的 ffmpeg / ffprobe
- *
- * 抽帧保存到 userdata/<principal>/files/video-frames/<批次目录>/，
- * 自动清理 7 天前且只保留最近 30 个批次。
+ *   1. process.env.JARVIS_FFMPEG_DIR
+ *   2. 项目 tools/ffmpeg/bin/ffmpeg.exe / ffprobe.exe
+ *   3. 系统 PATH
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -21,6 +23,7 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import { filesDir, workspaceDir, ensureDir } from '../../../core/paths.mjs'
+import { loadCredentials } from '../../../core/config.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '../../..')
 const principalId = process.env.JARVIS_PRINCIPAL_ID || ''
@@ -28,6 +31,8 @@ const principalId = process.env.JARVIS_PRINCIPAL_ID || ''
 const MAX_FRAMES = 24
 const FRAME_KEEP_DAYS = 7
 const FRAME_KEEP_BATCHES = 30
+const ZHIPU_CHAT_URL = 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+const ZHIPU_VISION_MODELS = ['glm-4.6v-flash', 'glm-4v-flash']
 
 function findBin(name) {
   const envDir = process.env.JARVIS_FFMPEG_DIR || ''
@@ -40,7 +45,6 @@ function findBin(name) {
   for (const file of candidates) {
     if (fs.existsSync(file)) return file
   }
-  // PATH 兜底
   try {
     const which = process.platform === 'win32' ? 'where.exe' : 'which'
     const out = execFileSync(which, [name], { encoding: 'utf-8', timeout: 5000, windowsHide: true })
@@ -143,20 +147,109 @@ function resolveVideoPath(input) {
   return raw
 }
 
-const server = new McpServer({ name: 'video_understand', version: '1.0.0' })
+/** 把抽好的帧（frame_01.jpg ...）拼成一张网格拼图，供视觉模型一次看完。 */
+function buildContactSheet(ffmpeg, outDir, frameCount, outFile) {
+  const cols = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(frameCount))))
+  const rows = Math.max(1, Math.ceil(frameCount / cols))
+  const inputPattern = path.join(outDir, 'frame_%02d.jpg')
+  try {
+    execFileSync(ffmpeg, [
+      '-hide_banner', '-loglevel', 'error',
+      '-framerate', '1',
+      '-start_number', '1',
+      '-i', inputPattern,
+      '-vf', `tile=${cols}x${rows}`,
+      '-frames:v', '1',
+      '-q:v', '3',
+      '-y', outFile,
+    ], { timeout: 30_000, windowsHide: true, stdio: 'pipe' })
+  } catch {}
+  return fs.existsSync(outFile) && fs.statSync(outFile).size > 0 ? outFile : ''
+}
+
+function getZhipuKey() {
+  try {
+    const creds = loadCredentials()
+    return creds?.imagegen?.zhipu?.apiKey || process.env.ZHIPU_API_KEY || ''
+  } catch {
+    return process.env.ZHIPU_API_KEY || ''
+  }
+}
+
+/** 调智谱视觉大模型分析拼图；模型按顺序回退（GLM-4.6V-Flash 限流时用 GLM-4V-Flash）。 */
+async function analyzeWithZhipu({ sheetPath, timestamps, question, model: preferredModel }) {
+  const apiKey = getZhipuKey()
+  if (!apiKey) throw new Error('未配置智谱 API Key（config/credentials.json → imagegen.zhipu.apiKey）')
+  const b64 = fs.readFileSync(sheetPath).toString('base64')
+  const timeList = timestamps.map(t => formatDuration(t)).join('、')
+  const promptText = [
+    `下面这张图片是从同一个视频中按时间顺序抽取的 ${timestamps.length} 帧画面拼成的拼图（按从左到右、先上后下的顺序排列），对应的时间点依次为：${timeList}。`,
+    '请把这些格子理解成同一段视频在不同时刻的连续画面（不是一张静态图），注意描述随时间发生的动作和变化；看不清或不确定的地方请直接说明。',
+    `问题：${question}`,
+  ].join('\n')
+
+  const models = preferredModel ? [preferredModel, ...ZHIPU_VISION_MODELS.filter(m => m !== preferredModel)] : ZHIPU_VISION_MODELS
+  const errors = []
+  for (const model of models) {
+    try {
+      const res = await fetch(ZHIPU_CHAT_URL, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{
+            role: 'user',
+            content: [
+              { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } },
+              { type: 'text', text: promptText },
+            ],
+          }],
+          temperature: 0.2,
+          max_tokens: 1024,
+        }),
+        signal: AbortSignal.timeout(120_000),
+      })
+      let data = {}
+      try { data = await res.json() } catch {}
+      if (!res.ok || data?.error) {
+        errors.push(`${model}: ${data?.error?.message || `HTTP ${res.status}`}`)
+        continue
+      }
+      const raw = data?.choices?.[0]?.message?.content
+      const text = Array.isArray(raw)
+        ? raw.map(part => (typeof part === 'string' ? part : part?.text || '')).join('\n')
+        : String(raw || '')
+      if (!text.trim()) {
+        errors.push(`${model}: 返回内容为空`)
+        continue
+      }
+      return { model, text: text.trim() }
+    } catch (err) {
+      errors.push(`${model}: ${err.message}`)
+    }
+  }
+  throw new Error(errors.join('；') || '模型调用失败')
+}
+
+const server = new McpServer({ name: 'video_understand', version: '1.1.0' })
 
 server.tool(
   'video_understand',
-  '视频理解：用 ffmpeg 从视频文件抽取关键帧（JPEG，带时间戳），返回画面路径，随后用 Read 工具查看这些图片即可理解视频内容。支持均匀抽帧或按固定秒数间隔抽帧，可选起止时间与最大宽度；只抽画面，不做音频转写。',
+  '视频理解：用 ffmpeg 从视频文件抽取关键帧（JPEG，带时间戳）返回图片路径，可用 Read 查看；如果提供 question，还会把帧拼成拼图交给视觉大模型（智谱 GLM-4.6V-Flash / GLM-4V-Flash）分析并返回文字结论。支持均匀抽帧或固定秒数间隔抽帧、起止时间与最大宽度；只处理画面，不做音频转写。',
   {
     filePath: z.string().describe('视频文件路径（绝对路径，或相对工作区的路径）；收件箱里的视频直接填保存路径'),
+    question: z.string().optional().describe('想从视频里知道什么/分析任务（例如"描述视频内容""画面里发生了什么"）。提供时调用视觉大模型分析抽帧拼图并返回文字结论；不提供则只返回帧图路径'),
     frames: z.number().int().min(1).max(MAX_FRAMES).optional().describe(`均匀抽取的帧数，默认 8，最大 ${MAX_FRAMES}`),
     intervalSeconds: z.number().positive().optional().describe('按固定间隔秒数抽帧（例如 2 表示每 2 秒一帧）；指定后忽略 frames，最多抽 24 帧'),
     startSeconds: z.number().min(0).optional().describe('起始时间（秒），默认从头开始'),
     endSeconds: z.number().min(0).optional().describe('结束时间（秒），默认到视频结尾'),
     maxWidth: z.number().int().min(240).max(1920).optional().describe('每帧图片的最大宽度（像素），默认 768'),
+    model: z.string().optional().describe('模型分析用模型（默认 glm-4.6v-flash，限流或失败时自动回退 glm-4v-flash）'),
   },
-  async ({ filePath, frames = 8, intervalSeconds, startSeconds, endSeconds, maxWidth = 768 }) => {
+  async ({ filePath, question, frames = 8, intervalSeconds, startSeconds, endSeconds, maxWidth = 768, model }) => {
     try {
       const videoPath = resolveVideoPath(filePath)
       if (!videoPath || !fs.existsSync(videoPath)) {
@@ -201,8 +294,9 @@ server.tool(
 
       const scaleFilter = `scale='min(${Math.round(maxWidth)}\\,iw)':-2`
       const outFrames = []
-      timestamps.forEach((t, index) => {
-        const file = path.join(outDir, `frame_${String(index + 1).padStart(2, '0')}_${stamp(t).replace('.', '_')}.jpg`)
+      for (const t of timestamps) {
+        const seq = String(outFrames.length + 1).padStart(2, '0')
+        const file = path.join(outDir, `frame_${seq}.jpg`)
         try {
           execFileSync(ffmpeg, [
             '-hide_banner', '-loglevel', 'error',
@@ -214,10 +308,10 @@ server.tool(
             '-y', file,
           ], { encoding: 'utf-8', timeout: 30_000, windowsHide: true, stdio: 'pipe' })
           if (fs.existsSync(file) && fs.statSync(file).size > 0) {
-            outFrames.push({ index: index + 1, t, file })
+            outFrames.push({ index: outFrames.length + 1, t, file })
           }
         } catch {}
-      })
+      }
 
       if (!outFrames.length) {
         return { content: [{ type: 'text', text: '❌ 抽帧失败：ffmpeg 没有生成任何画面' }] }
@@ -237,8 +331,30 @@ server.tool(
       if (outFrames.length < timestamps.length) {
         lines.push(`（有 ${timestamps.length - outFrames.length} 个时间点抽帧失败，已跳过）`)
       }
-      lines.push('')
-      lines.push('请用 Read 工具依次查看上面的图片帧来判断视频内容；需要更细的时间点可调整 frames / intervalSeconds / startSeconds / endSeconds 再抽一次。')
+
+      // 传了 question：拼图 + 调视觉大模型
+      const ask = String(question || '').trim()
+      if (ask) {
+        const sheetPath = buildContactSheet(ffmpeg, outDir, outFrames.length, path.join(outDir, 'sheet.jpg'))
+        if (!sheetPath) {
+          lines.push('', `⚠️ 模型分析失败：拼图生成失败（可改用 Read 查看上面的帧）`)
+        } else {
+          try {
+            const result = await analyzeWithZhipu({
+              sheetPath,
+              timestamps: outFrames.map(f => f.t),
+              question: ask,
+              model,
+            })
+            lines.push('', `🤖 模型分析（${result.model}）：`, result.text)
+          } catch (err) {
+            lines.push('', `⚠️ 模型分析失败：${err.message}（可改用 Read 查看上面的帧）`)
+          }
+        }
+      } else {
+        lines.push('')
+        lines.push('请用 Read 工具依次查看上面的图片帧来判断视频内容；需要更细的时间点可调整 frames / intervalSeconds / startSeconds / endSeconds 再抽一次，或传 question 让视觉大模型直接分析。')
+      }
 
       return { content: [{ type: 'text', text: lines.join('\n') }] }
     } catch (err) {
