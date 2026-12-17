@@ -180,6 +180,15 @@ export function beforeUiMessages(principalId, sessionId, before, limit = 120) {
   }
 }
 
+/**
+ * 最新一条 UI 消息的下一个 seq（增量同步游标）。
+ * seq 是 messages.jsonl 的全局行号（含工具消息），不能用 UI 消息条数代替：
+ * App 通知服务首次建游标时直接把 lastSeq 当 after 用，条数会落后几千条。
+ */
+function latestUiCursor(messages, fallback = 0) {
+  return messages.length ? messages[messages.length - 1].seq + 1 : fallback
+}
+
 /** seq >= after 的增量（对应 /api/v1/sync）。范围内可走尾部快照。 */
 export function afterUiMessages(principalId, sessionId, after = 0, limit = 100, readCursor = 0) {
   const file = messagesFileOf(principalId, sessionId)
@@ -191,7 +200,7 @@ export function afterUiMessages(principalId, sessionId, after = 0, limit = 100, 
     return {
       messages,
       cursor: messages.length ? messages[messages.length - 1].seq + 1 : after,
-      lastSeq: snap.total,
+      lastSeq: latestUiCursor(snap.messages, after),
       unread: snap.messages.filter(m => m.seq >= readCursor).length,
     }
   }
@@ -200,7 +209,7 @@ export function afterUiMessages(principalId, sessionId, after = 0, limit = 100, 
   return {
     messages,
     cursor: messages.length ? messages[messages.length - 1].seq + 1 : after,
-    lastSeq: all.length,
+    lastSeq: latestUiCursor(all, after),
     unread: all.filter(m => m.seq >= readCursor).length,
   }
 }
