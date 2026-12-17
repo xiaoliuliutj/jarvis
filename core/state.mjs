@@ -68,31 +68,71 @@ function hashRand(key) {
   return ((h >>> 0) % 1000000) / 1000000
 }
 
-/**
- * 当天的睡眠窗口：
- *   - 入睡：bedStartHour 起 bedStartSpanMin 分钟内随机（由前一天日期决定）
- *   - 起床：wakeStartHour 起 wakeSpanMin 分钟内随机（由当天日期决定）
- */
-export function sleepWindow(now = new Date(), def = null) {
-  const d = def || readDefinition()
-  const sr = d.rules?.sleep || {}
-  const base = new Date(now)
-  base.setHours(0, 0, 0, 0)
-  const prev = new Date(base)
-  prev.setDate(prev.getDate() - 1)
-  const startRand = hashRand(`sleep-start-${dayKey(prev)}`)
-  const wakeRand = hashRand(`wake-${dayKey(base)}`)
-  const start = base.getTime()
-    + (Number(sr.bedStartHour) || 0) * HOUR
-    + startRand * (Number(sr.bedStartSpanMin) || 60) * MINUTE
-  const wake = base.getTime()
-    + (Number(sr.wakeStartHour) || 7) * HOUR
-    + wakeRand * (Number(sr.wakeSpanMin) || 60) * MINUTE
-  return { start, wake }
+function dayStart(d) {
+  const x = new Date(d)
+  x.setHours(0, 0, 0, 0)
+  return x
 }
 
-export function isSleeping(now = new Date(), def = null) {
-  const { start, wake } = sleepWindow(now, def)
+/** 某天的自然起床时刻：wakeStartHour 起 wakeSpanMin 分钟内随机（日期哈希，同一天一致） */
+export function wakeTimeOn(day = new Date(), def = null) {
+  const d = def || readDefinition()
+  const sr = d.rules?.sleep || {}
+  const base = dayStart(day)
+  const wake = base.getTime()
+    + (Number(sr.wakeStartHour) || 7) * HOUR
+    + hashRand(`wake-${dayKey(base)}`) * (Number(sr.wakeSpanMin) || 60) * MINUTE
+  return { base, wake }
+}
+
+/**
+ * 没有"晚上干活"安排时的默认入睡时刻：当天 00:00 起 defaultStartSpanMin（默认 30）分钟内随机。
+ * 即「主人不找本喵 → 00:00–00:30 之间睡」。
+ */
+function defaultSleepStartOn(day, def) {
+  const sr = def.rules?.sleep || {}
+  const { base } = wakeTimeOn(day, def)
+  const span = Number(sr.defaultStartSpanMin ?? 30)
+  return base.getTime()
+    + (Number(sr.bedStartHour) || 0) * HOUR
+    + hashRand(`sleep-default-${dayKey(base)}`) * span * MINUTE
+}
+
+/**
+ * 某一觉的睡眠窗口（nightKey = 第二天醒来的日期）。
+ *   - 有 sleepPlan（晚间最后一次干活结束 → 干完 + 5~30 分钟内入睡）就用计划里的 startAt
+ *   - sleepPlan.startAt 为 null：计划为「过了一点不自动睡」，start = Infinity（永不进入睡眠）
+ *   - 没有计划：默认 00:00–00:30 入睡
+ */
+function windowForWakeDate(day, def, state = null) {
+  const { base, wake } = wakeTimeOn(day, def)
+  const nightKey = dayKey(base)
+  const plan = state?.sleepPlan && state.sleepPlan.nightKey === nightKey ? state.sleepPlan : null
+  let start
+  if (plan) {
+    start = plan.startAt ? Date.parse(plan.startAt) : Infinity
+  } else {
+    start = defaultSleepStartOn(day, def)
+  }
+  return { start, wake, nightKey }
+}
+
+/**
+ * now 所在这一觉的睡眠窗口：
+ *   - 今天自然醒之前 → 昨晚这一觉（nightKey = 今天）
+ *   - 今天自然醒之后（白天/晚上）→ 今晚这一觉（nightKey = 明天）
+ */
+export function sleepWindow(now = new Date(), def = null, state = null) {
+  const d = def || readDefinition()
+  const { wake } = wakeTimeOn(now, d)
+  if (now.getTime() < wake) return windowForWakeDate(now, d, state)
+  const next = new Date(now)
+  next.setDate(next.getDate() + 1)
+  return windowForWakeDate(next, d, state)
+}
+
+export function isSleeping(now = new Date(), def = null, state = null) {
+  const { start, wake } = sleepWindow(now, def, state)
   const t = now.getTime()
   return t >= start && t < wake
 }
@@ -118,6 +158,7 @@ function defaultState(def) {
     grumpyUntil: null,
     workAwake: false,
     napAt: null,
+    sleepPlan: null,
     driftTrend: 0,
     driftTrendUntil: null,
     lastDriftAt: null,
@@ -141,6 +182,7 @@ function normalizeState(raw, def) {
   s.nightInterruptions = Math.max(0, Number(s.nightInterruptions) || 0)
   s.workAwake = s.workAwake === true
   s.napAt = s.napAt || null
+  s.sleepPlan = s.sleepPlan && typeof s.sleepPlan === 'object' && s.sleepPlan.nightKey ? s.sleepPlan : null
   s.driftTrend = s.driftTrend === 1 || s.driftTrend === -1 ? s.driftTrend : 0
   s.events = Array.isArray(s.events) ? s.events.slice(-20) : []
   s.lastHints = Array.isArray(s.lastHints) ? s.lastHints.slice(-8) : []
@@ -206,7 +248,7 @@ function randBetween(min, max) {
 // ── 时间结算（惰性） ─────────────────────────────────────────────────────────
 
 function settleWakeup(state, now, def) {
-  const { wake } = sleepWindow(now, def)
+  const { wake } = wakeTimeOn(now, def)
   if (now.getTime() < wake) return false
   const last = state.lastWakeupAt ? Date.parse(state.lastWakeupAt) : 0
   // wake 可能带小数毫秒，toISOString 存的是整数毫秒；给 1ms 容差避免同一天重复结算
@@ -228,13 +270,14 @@ function settleWakeup(state, now, def) {
   state.lastInterruptAt = null
   state.workAwake = false
   state.napAt = null
+  state.sleepPlan = null
   state.grumpyUntil = (naturalBad || interruptions >= 2)
     ? new Date(now.getTime() + randBetween(ws.grumpyMinMin ?? 20, ws.grumpyMaxMin ?? 40) * MINUTE).toISOString()
     : null
   return true
 }
 
-function awakeHoursBetween(fromMs, toMs, def) {
+function awakeHoursBetween(fromMs, toMs, def, state = null) {
   if (!(toMs > fromMs)) return 0
   let total = 0
   let t = fromMs
@@ -242,7 +285,7 @@ function awakeHoursBetween(fromMs, toMs, def) {
   while (t < toMs && guard < 24 * 30) {
     const next = Math.min(toMs, t + HOUR)
     const mid = t + (next - t) / 2
-    if (!isSleeping(new Date(mid), def)) total += (next - t) / HOUR
+    if (!isSleeping(new Date(mid), def, state)) total += (next - t) / HOUR
     t = next
     guard += 1
   }
@@ -261,7 +304,7 @@ function settleEnergy(state, now, def) {
     return
   }
   const rate = Number(def.rules?.energy?.perHourAwake) || 4.5
-  const awakeH = awakeHoursBetween(from, to, def)
+  const awakeH = awakeHoursBetween(from, to, def, state)
   if (awakeH > 0) {
     state.energy = clampAttr('energy', (Number(state.energy) || 0) - awakeH * rate, def)
   }
@@ -369,7 +412,7 @@ function applyEffects(state, name, ev, now, note, def) {
 
 function settleInterrupt(state, now, isChat, def) {
   // 被叫起来干活期间是醒着状态，不算睡眠打断
-  if (!isChat || state.workAwake || !isSleeping(now, def)) return false
+  if (!isChat || state.workAwake || !isSleeping(now, def, state)) return false
   state.nightInterruptions = Math.max(0, Number(state.nightInterruptions) || 0) + 1
   state.lastInterruptAt = now.toISOString()
   const ev = def.events?.night_interrupt
@@ -436,14 +479,21 @@ export function evaluateState(state, now = new Date(), def = null) {
     const m = (d.modifiers || []).find(x => x.id === id)
     if (m) mods.push(m)
   }
-  const inSleepWindow = isSleeping(now, d)
+  const inSleepWindow = isSleeping(now, d, state)
   const sleeping = inSleepWindow && !state.workAwake
   if (inSleepWindow && state.workAwake) pushMod('work_awake')
   if (sleeping) pushMod(state.napAt ? 'nap' : 'sleeping')
   if (sleeping && Number(state.nightInterruptions) > 0) pushMod('sleep_interrupted')
   if (state.grumpyUntil && Date.parse(state.grumpyUntil) > now.getTime()) pushMod('grumpy')
   const hour = now.getHours()
-  const { wake } = sleepWindow(now, d)
+  const { base: todayBase, wake } = wakeTimeOn(now, d)
+  const latestSleepH = Number(d.rules?.sleep?.latestSleepStartHour ?? 1)
+  // 过了一点（latestSleepStartHour）还没睡、也不是被叫起来干活：只喊困，不切睡眠
+  if (!sleeping && !state.workAwake
+    && now.getTime() >= todayBase.getTime() + latestSleepH * HOUR
+    && now.getTime() < wake) {
+    pushMod('sleepy_late')
+  }
   if (hour === 23 || (now.getTime() >= wake && hour < 9)) pushMod('drowsy')
   if (energy < 20) pushMod('exhausted')
   if (energy >= 80) pushMod('energized')
@@ -463,6 +513,9 @@ export function evaluateState(state, now = new Date(), def = null) {
   } else if (mods.some(m => m.id === 'nap')) {
     special = '回笼觉'
     stateLabel = '回笼觉'
+  } else if (mods.some(m => m.id === 'sleepy_late')) {
+    special = '困到不行但还醒着'
+    stateLabel = '困到不行但还醒着'
   }
 
   return {
@@ -631,19 +684,28 @@ export function stateEvent(principalId, name, { note = '', now = new Date() } = 
   settleEnergy(state, now, def)
   settleDrift(state, now, def)
 
-  if (name === 'wake_for_work' && isSleeping(now, def)) {
+  if (name === 'wake_for_work' && isSleeping(now, def, state)) {
     revertRecentInterrupt(state, now, def)
     state.workAwake = true
     state.napAt = null
   } else if (name === 'sleep_again') {
-    if (isSleeping(now, def) && state.workAwake) {
+    if (isSleeping(now, def, state) && state.workAwake) {
       state.workAwake = false
-      // 只有快起床时（离自然醒 ≤ napBeforeWakeHours 小时）回去睡才叫回笼觉；
-      // 凌晨干完活回去睡就是普通睡眠
-      const { wake } = sleepWindow(now, def)
+      const { base, wake } = wakeTimeOn(now, def)
       const napWindowH = Number(def.rules?.sleep?.napBeforeWakeHours) || 3
-      state.napAt = wake - now.getTime() <= napWindowH * HOUR ? now.toISOString() : null
-    } else if (!isSleeping(now, def)) {
+      const nearWake = wake - now.getTime() <= napWindowH * HOUR
+      const latestH = Number(def.rules?.sleep?.latestSleepStartHour ?? 1)
+      if (nearWake) {
+        // 起床前（离自然醒 ≤ napBeforeWakeHours 小时）回去睡 → 回笼觉
+        state.napAt = now.toISOString()
+      } else if (now.getTime() >= base.getTime() + latestH * HOUR) {
+        // 过了一点还醒着：不直接切回睡眠，今晚就醒着喊困
+        state.napAt = null
+        state.sleepPlan = { nightKey: dayKey(base), startAt: null, source: 'late', at: now.toISOString() }
+      } else {
+        state.napAt = null
+      }
+    } else if (!isSleeping(now, def, state)) {
       state.workAwake = false
       state.napAt = null
     }
@@ -679,6 +741,50 @@ export function stateSet(principalId, attr, value, { reason = '', now = new Date
   const view = evaluateState(state, now, def)
   const text = `已设置 ${attr}=${next}${reason ? `（原因：${reason}）` : ''} → ${summarizeAfter(state, view)}`
   return { ok: true, text, state, view }
+}
+
+/**
+ * 晚间"真干活"结束：安排今晚的入睡时间。
+ *   - 只在 21:00–01:00 之间生效（workPlanFromHour ~ latestSleepStartHour）
+ *   - 入睡点 = 结束时刻 + 睡眠预备时间（按精力/困意缩短，5~30 分钟，floor = workWindDownMinMin）
+ *   - 算出来超过 01:00 → 今晚不自动切睡眠（startAt: null，只喊困）
+ *   - 睡眠中 / 被叫起来干活期间不重排（交给 wake_for_work / sleep_again 流程）
+ */
+export function markWorkEnded(principalId, { now = new Date() } = {}) {
+  const def = readDefinition()
+  const state = readState(principalId, def)
+  if (state.workAwake) return { updated: false, reason: 'work_awake' }
+  if (isSleeping(now, def, state)) return { updated: false, reason: 'sleeping' }
+
+  const sr = def.rules?.sleep || {}
+  const fromHour = Number(sr.workPlanFromHour ?? 21)
+  const latestH = Number(sr.latestSleepStartHour ?? 1)
+  const hour = now.getHours() + now.getMinutes() / 60
+  const eligible = hour >= fromHour || hour < latestH
+  if (!eligible) return { updated: false, reason: 'not_evening' }
+
+  // 目标 nightKey（第二天醒来的日期）：00:xx 归今天，晚上归明天
+  const base = dayStart(now)
+  if (hour >= fromHour) base.setDate(base.getDate() + 1)
+  const nightKey = dayKey(base)
+  const limit = base.getTime() + latestH * HOUR
+
+  const minMin = Math.max(1, Number(sr.workWindDownMinMin ?? 5))
+  const maxMin = Math.max(minMin, Number(sr.workWindDownMaxMin ?? 30))
+  // 越困（精力越低）睡眠预备时间越短，但不短于最小值
+  const energy = Math.max(0, Math.min(100, Number(state.energy) || 0))
+  const effMax = minMin + (maxMin - minMin) * (energy / 100)
+  const delayMin = minMin + Math.random() * Math.max(0, effMax - minMin)
+  const startAt = now.getTime() + delayMin * MINUTE
+  state.sleepPlan = {
+    nightKey,
+    startAt: startAt <= limit ? new Date(startAt).toISOString() : null,
+    source: 'work',
+    at: now.toISOString(),
+  }
+  state.updatedAt = now.toISOString()
+  writeState(principalId, state)
+  return { updated: true, nightKey, startAt: state.sleepPlan.startAt, delayMin }
 }
 
 export function stateStatus(principalId, { now = new Date() } = {}) {

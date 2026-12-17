@@ -108,6 +108,12 @@
       "guidance": "没劲：懒洋洋、动作慢、想休息"
     },
     {
+      "id": "sleepy_late",
+      "label": "困到不行但还醒着",
+      "priority": 65,
+      "guidance": "已经过了一点还没睡：非常困、哈欠连天、可以催主人快睡，但现在是醒着状态，不要自己切回睡眠"
+    },
+    {
       "id": "energized",
       "label": "元气满满",
       "priority": 50,
@@ -146,7 +152,11 @@
   "rules": {
     "sleep": {
       "bedStartHour": 0,
-      "bedStartSpanMin": 60,
+      "defaultStartSpanMin": 30,
+      "workPlanFromHour": 21,
+      "workWindDownMinMin": 5,
+      "workWindDownMaxMin": 30,
+      "latestSleepStartHour": 1,
       "wakeStartHour": 7,
       "wakeSpanMin": 60,
       "napBeforeWakeHours": 3

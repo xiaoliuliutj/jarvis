@@ -11,17 +11,22 @@ import fs from 'fs'
 import path from 'path'
 import { listPrincipals } from './principals.mjs'
 import { readCrons, writeCrons } from './user-store.mjs'
-import { sleepWindow } from './state.mjs'
+import { sleepWindow, wakeTimeOn, readState } from './state.mjs'
 import { principalDir, ensureDir } from './paths.mjs'
 
-export function matchesNow(schedule, now = new Date()) {
+export function matchesNow(schedule, now = new Date(), state = null) {
   if (!schedule) return false
   if (schedule.idleHours !== undefined) return false   // 空闲触发任务不走固定时间匹配
-  // 每日随机时刻：入睡点（00:00-01:00 按日期随机）/ 起床点（07:00-08:00 按日期随机）
+  // 每日随机时刻：入睡点（动态：晚间最后干活结束+30分钟内，或 00:00-00:30）/ 起床点（07:00-08:00 按日期随机）
   if (schedule.dailyRandom !== undefined) {
     if (schedule.dailyRandom !== 'sleep-start' && schedule.dailyRandom !== 'wake') return false
-    const { start, wake } = sleepWindow(now)
-    const target = new Date(schedule.dailyRandom === 'sleep-start' ? start : wake)
+    if (schedule.dailyRandom === 'wake') {
+      const target = new Date(wakeTimeOn(now).wake)
+      return now.getHours() === target.getHours() && now.getMinutes() === target.getMinutes()
+    }
+    const { start } = sleepWindow(now, null, state)
+    if (!Number.isFinite(start)) return false
+    const target = new Date(start)
     return now.getHours() === target.getHours() && now.getMinutes() === target.getMinutes()
   }
   // 没有任何已知时间字段的 schedule 不能当成"每分钟都触发"（旧代码在这里会误触发）
@@ -172,6 +177,13 @@ export function startCronManager({
       .filter(p => !principalIds || principalIds.includes(p.id))
       .filter(p => !principalFilter || principalFilter(p))
     for (const principal of principals) {
+      let principalState = null
+      const getPrincipalState = () => {
+        if (!principalState) {
+          try { principalState = readState(principal.id) } catch { principalState = null }
+        }
+        return principalState
+      }
       for (const task of readCrons(principal.id)) {
         if (!task.enabled) continue
         const key = `${principal.id}:${task.id}`
@@ -197,7 +209,7 @@ export function startCronManager({
           })
           if (due) idleNextFire.set(key, nextIdleFireAt(task.schedule, Date.now()))
         } else {
-          if (!matchesNow(task.schedule, now)) continue
+          if (!matchesNow(task.schedule, now, getPrincipalState())) continue
           if (fired.has(key)) continue
           if (!claimMinuteSlot(principal.id, task.id, minuteKey)) continue
           fired.add(key)

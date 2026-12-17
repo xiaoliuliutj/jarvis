@@ -15,7 +15,7 @@
 import { getPrincipal } from './principals.mjs'
 import * as store from './user-store.mjs'
 import { buildSystemPrompt, buildTimeLine } from './prompt.mjs'
-import { prepareState } from './state.mjs'
+import { prepareState, markWorkEnded } from './state.mjs'
 import { buildCanUseTool } from './permissions.mjs'
 import { buildMcpServers, getToolProfileSettings } from './tools.mjs'
 import {
@@ -455,6 +455,17 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       cost: result.cost ?? 0,
       turns: result.turns ?? 0,
     })
+
+    // 晚间「真干活」结束：安排今晚的入睡时间（干完 + 5~30 分钟内；纯闲聊/表情不算）
+    try {
+      if (!isCron) {
+        const CHAT_ONLY_TOOLS = new Set(['mcp__state__state', 'mcp__abstract_image__abstract_image'])
+        const didWork = toolRecords.some(r => r.name && !CHAT_ONLY_TOOLS.has(r.name))
+        if (didWork) markWorkEnded(principalId, { now: new Date() })
+      }
+    } catch (err) {
+      logWarn('state.work_end.fail', err.message, { principalId })
+    }
 
     const finalAgentSessionId = result.sessionId || agentSessionId || persistSessionId
     const finalSessionId = persistSessionId || finalAgentSessionId

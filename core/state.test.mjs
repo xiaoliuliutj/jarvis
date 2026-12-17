@@ -12,6 +12,8 @@ import {
   stateEvent,
   stateSet,
   sleepWindow,
+  wakeTimeOn,
+  markWorkEnded,
   isSleeping,
   stateFile,
   reloadStateDefinition,
@@ -114,7 +116,7 @@ test('夜间打断：睡眠中聊天计数并扣属性，状态带睡眠被打�
   }
 })
 
-test('睡眠时段叫起来干活：wake_for_work 撤销打断并切为醒着，凌晨干完是普通睡眠', () => {
+test('睡眠时段叫起来干活：wake_for_work 撤销打断并切为醒着，过了一点干完不切回睡眠', () => {
   const id = newPrincipal()
   try {
     const now = new Date(2026, 11, 17, 3, 0, 0) // 必在睡眠窗口内，离起床还早
@@ -143,12 +145,13 @@ test('睡眠时段叫起来干活：wake_for_work 撤销打断并切为醒着，
     assert.ok(p2.view.modifiers.some(m => m.id === 'work_awake'))
     assert.match(p2.line, /sleep_again/)
 
-    // 凌晨干完活回去睡：普通睡眠，不算回笼觉
+    // 凌晨 3 点干完活：过了一点，不直接切回睡眠，保持醒着喊困
     const back = stateEvent(id, 'sleep_again', { now: new Date(now.getTime() + 120_000) })
     assert.equal(back.state.workAwake, false)
     assert.equal(back.state.napAt, null)
-    assert.ok(back.view.modifiers.some(m => m.id === 'sleeping'))
-    assert.ok(!back.view.modifiers.some(m => m.id === 'nap'))
+    assert.equal(back.state.sleepPlan.startAt, null)
+    assert.ok(!back.view.modifiers.some(m => m.id === 'sleeping'))
+    assert.ok(back.view.modifiers.some(m => m.id === 'sleepy_late'))
     assert.notEqual(back.view.special, '回笼觉')
   } finally {
     cleanup(id)
@@ -159,7 +162,7 @@ test('起床前被叫起来干活：干完回去睡才算回笼觉', () => {
   const id = newPrincipal()
   try {
     const day = new Date(2026, 11, 17, 12, 0, 0)
-    const { wake } = sleepWindow(day, def)
+    const { wake } = wakeTimeOn(day, def)
     const now = new Date(wake - 30 * 60_000) // 起床前 30 分钟，仍在睡眠窗口内
     assert.ok(isSleeping(now, def))
     writeState(id, baseState({
@@ -186,7 +189,7 @@ test('起床结算：睡醒回精力 + 心情增加（随机固定）', () => {
   const realRandom = Math.random
   try {
     const now = new Date(2026, 11, 17, 10, 0, 0)
-    const { wake } = sleepWindow(now, def)
+    const { wake } = wakeTimeOn(now, def)
     writeState(id, baseState({
       mood: 0,
       energy: 20,
@@ -241,7 +244,7 @@ test('漂移：按小时补算且限制在 ±1（不推极端）', () => {
       driftTrendUntil: new Date(now.getTime() + 5 * 3600_000).toISOString(),
       lastDriftAt: new Date(now.getTime() - 3 * 3600_000).toISOString(),
       lastEnergyAt: now.toISOString(),
-      lastWakeupAt: new Date(sleepWindow(now, def).wake).toISOString(),
+      lastWakeupAt: new Date(wakeTimeOn(now, def).wake).toISOString(),
     }))
     const p = prepareState(id, { isChat: true, now })
     // 3 小时正向漂移：0.24 ~ 0.54，且被限制在 1 以内
@@ -253,7 +256,7 @@ test('漂移：按小时补算且限制在 ±1（不推极端）', () => {
       driftTrendUntil: new Date(now.getTime() + 5 * 3600_000).toISOString(),
       lastDriftAt: new Date(now.getTime() - 2 * 3600_000).toISOString(),
       lastEnergyAt: now.toISOString(),
-      lastWakeupAt: new Date(sleepWindow(now, def).wake).toISOString(),
+      lastWakeupAt: new Date(wakeTimeOn(now, def).wake).toISOString(),
     })
     writeState(id, st2)
     const p2 = prepareState(id, { isChat: true, now })
@@ -267,7 +270,7 @@ test('冷落：超过 8 小时没互动后补扣（最多 3 次），聊天后�
   const id = newPrincipal()
   try {
     const now = new Date(2026, 11, 17, 12, 0, 0)
-    const { wake } = sleepWindow(now, def)
+    const { wake } = wakeTimeOn(now, def)
     writeState(id, baseState({
       mood: 1,
       energy: 80,
@@ -326,6 +329,91 @@ test('状态卡：含状态/精力/亲密度/表现/提示字段', () => {
   assert.match(card, /事件反应/)
   assert.match(card, /表达提示/)
   assert.match(card, /通用规则/)
+})
+
+test('晚间最后一次真干活结束：5~30 分钟内入睡，且后一次活会重排', () => {
+  const id = newPrincipal()
+  const realRandom = Math.random
+  try {
+    const now = new Date(2026, 11, 17, 23, 10, 0)
+    writeState(id, baseState({ energy: 100, mood: 0 }))
+    Math.random = () => 0.5 // delay = 5 + 0.5*(30-5) = 17.5 分钟
+    const out = markWorkEnded(id, { now })
+    assert.equal(out.updated, true)
+    assert.equal(out.nightKey, '2026-12-18')
+    const start = Date.parse(out.startAt)
+    assert.equal(Math.round((start - now.getTime()) / 60000), 18) // 17.5 分钟
+
+    const st = readState(id, def)
+    assert.equal(isSleeping(new Date(start - 60_000), def, st), false)
+    assert.equal(isSleeping(new Date(start + 60_000), def, st), true)
+
+    // 更晚又干了一次活（还在睡眠预备期里）：入睡时间跟着重排到更晚
+    const later = new Date(2026, 11, 17, 23, 20, 0)
+    const out2 = markWorkEnded(id, { now: later })
+    assert.equal(out2.updated, true)
+    assert.ok(Date.parse(out2.startAt) > Date.parse(out.startAt))
+    assert.equal(isSleeping(new Date(start + 60_000), def, readState(id, def)), false)
+  } finally {
+    Math.random = realRandom
+    cleanup(id)
+  }
+})
+
+test('越困睡眠预备时间越短，但不短于最小值', () => {
+  const id = newPrincipal()
+  const realRandom = Math.random
+  try {
+    Math.random = () => 0.5
+    writeState(id, baseState({ energy: 0, mood: 0 }))
+    const low = markWorkEnded(id, { now: new Date(2026, 11, 17, 22, 0, 0) })
+    assert.equal(Math.round(low.delayMin), 5) // 精力 0 → 只剩最小值 5 分钟
+    writeState(id, baseState({ energy: 100, mood: 0 }))
+    const high = markWorkEnded(id, { now: new Date(2026, 11, 17, 22, 0, 0) })
+    assert.ok(high.delayMin > low.delayMin && high.delayMin <= 30)
+  } finally {
+    Math.random = realRandom
+    cleanup(id)
+  }
+})
+
+test('白天干活不安排入睡；默认入睡窗口是 00:00-00:30', () => {
+  const id = newPrincipal()
+  try {
+    writeState(id, baseState({ energy: 80, mood: 0 }))
+    const out = markWorkEnded(id, { now: new Date(2026, 11, 17, 15, 0, 0) })
+    assert.equal(out.updated, false)
+
+    const day = new Date(2026, 11, 18, 0, 10, 0)
+    const { start, wake } = sleepWindow(day, def, readState(id, def))
+    assert.ok(start >= new Date(2026, 11, 18, 0, 0, 0).getTime())
+    assert.ok(start <= new Date(2026, 11, 18, 0, 30, 0).getTime())
+    assert.equal(wake, wakeTimeOn(day, def).wake)
+  } finally {
+    cleanup(id)
+  }
+})
+
+test('过了一点干完活：不直接切回睡眠，只喊困', () => {
+  const id = newPrincipal()
+  try {
+    const at = new Date(2026, 11, 18, 1, 10, 0)
+    writeState(id, baseState({
+      mood: 0, energy: 60, workAwake: true,
+      sleepPlan: { nightKey: '2026-12-18', startAt: new Date(2026, 11, 18, 0, 10, 0).toISOString(), source: 'work', at: '' },
+      lastWakeupAt: new Date(wakeTimeOn(at, def).wake - 24 * 3600_000).toISOString(),
+      lastEnergyAt: at.toISOString(),
+      lastDriftAt: at.toISOString(),
+    }))
+    const out = stateEvent(id, 'sleep_again', { now: at })
+    assert.equal(out.state.workAwake, false)
+    assert.equal(out.state.sleepPlan.startAt, null)
+    assert.ok(!out.view.modifiers.some(m => m.id === 'sleeping' || m.id === 'nap'))
+    assert.ok(out.view.modifiers.some(m => m.id === 'sleepy_late'))
+    assert.equal(isSleeping(new Date(2026, 11, 18, 2, 0, 0), def, out.state), false)
+  } finally {
+    cleanup(id)
+  }
 })
 
 test('reload 定义', () => {
