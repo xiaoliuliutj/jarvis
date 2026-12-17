@@ -37,7 +37,6 @@ import { sanitizeOutgoingText } from '../core/text-filter.mjs'
 import { readOwnerToken, verifyOwnerToken } from '../core/owner-token.mjs'
 import { createApproval, waitForDecision } from '../core/admin-approvals.mjs'
 import { ensureFileDirs, prepareInbound, listOutboxFiles, takeOutboxBatch, markOutboxSent, isImageFile } from '../core/files.mjs'
-import { driftMood } from '../core/mood.mjs'
 import { logInfo, logWarn, logError } from '../core/logger.mjs'
 
 const config = loadBridgeConfig()
@@ -87,13 +86,7 @@ setInterval(() => {
   for (const ws of wss.clients) if (ws.readyState === 1) ws.ping()
 }, 25_000).unref()
 
-// 心情随时间轻微漂移：每小时一次，避免长期卡在同一个值
-const moodDriftTimer = setInterval(() => {
-  for (const principal of listPrincipals()) {
-    try { driftMood(principal.id) } catch {}
-  }
-}, 60 * 60 * 1000)
-moodDriftTimer.unref?.()
+// 心情的时间漂移改为在 core/state.mjs 里按时间戳惰性结算（不再需要定时器）
 
 wss.on('connection', (ws) => {
   ws.send(JSON.stringify({ type: 'status', ...getStatus() }))

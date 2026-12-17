@@ -15,8 +15,7 @@
 import { getPrincipal } from './principals.mjs'
 import * as store from './user-store.mjs'
 import { buildSystemPrompt, buildTimeLine } from './prompt.mjs'
-import { prepareMood, applyMoodDelta } from './mood.mjs'
-import { judgeMoodDelta } from './mood-judge.mjs'
+import { prepareState } from './state.mjs'
 import { buildCanUseTool } from './permissions.mjs'
 import { buildMcpServers, getToolProfileSettings } from './tools.mjs'
 import {
@@ -361,16 +360,20 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       && (Date.now() - (Date.parse(lastCronResult.at) || 0)) < 2 * 60 * 60 * 1000
       ? `【最近的定时任务结果（供你接话用，不要主动重复）】\n${lastCronResult.text.slice(0, 800)}\n\n`
       : ''
-    // 心情由代码兜底更新；只拼在尾部，system prompt 保持不变。
+    // 心情状态机：每轮注入状态卡（时间结算惰性完成）；只拼在尾部，system prompt 保持不变。
     let moodLine = ''
-    let currentMoodValue = 0
     try {
-      const prepared = prepareMood(principalId, {
-        text: String(displayText ?? prompt ?? ''),
-        isChat: !isCron,
-      })
+      let recentAssistant = []
+      if (!isCron && displaySessionId) {
+        try {
+          recentAssistant = store.readMessages(principalId, displaySessionId)
+            .filter(m => m.type === 'assistant' && m.text)
+            .slice(-2)
+            .map(m => String(m.text).replace(/\s+/g, ' ').trim().slice(0, 10))
+        } catch {}
+      }
+      const prepared = prepareState(principalId, { isChat: !isCron, recentAssistant })
       moodLine = prepared.line
-      currentMoodValue = Number(prepared.mood?.mood) || 0
     } catch {}
     const agentPrompt = `${handoffBlock}${buildTimeLine()}${moodLine}${recentCronBlock}${cronPromptLabel}${prompt}`
 
@@ -541,28 +544,6 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       } catch {}
     }
     store.touchSession(principalId, finalSessionId)
-
-    // 回合结束后异步结算心情：不阻塞回复，下一回合生效；失败静默。
-    if (!isCron) {
-      try {
-        const judgeText = String(displayText ?? prompt ?? '')
-        judgeMoodDelta({
-          apiKey,
-          baseUrl,
-          authMode,
-          model: activeModel,
-          userText: judgeText,
-          assistantText: text,
-          currentMood: currentMoodValue,
-        })
-          .then((judged) => {
-            if (judged && judged.delta) {
-              applyMoodDelta(principalId, judged.delta, judged.reason)
-            }
-          })
-          .catch(() => {})
-      } catch {}
-    }
 
     try {
       let transcriptEvents = []

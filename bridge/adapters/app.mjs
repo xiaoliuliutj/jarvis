@@ -31,6 +31,7 @@ import crypto from 'crypto'
 import express from 'express'
 import { WebSocketServer } from 'ws'
 import { ROOT } from '../../core/paths.mjs'
+import { readState, evaluateState } from '../../core/state.mjs'
 import { logInfo, logWarn, logError } from '../../core/logger.mjs'
 import { getPrincipal } from '../../core/principals.mjs'
 import { getCurrentSession, appendMessage, touchSession, listSessions, readPersona, writePersona } from '../../core/user-store.mjs'
@@ -1136,19 +1137,20 @@ function buildServer() {
     res.json({ ok: true, settings })
   })
 
-  // ── 心情：读取当前用户 workspace/mood.json（前端顶栏展示） ─────────────────
+  // ── 心情：读取当前用户状态机（前端顶栏展示） ───────────────────────────────
   app.get('/api/v1/mood', auth, (req, res) => {
     const { principal } = appPrincipalFor(req)
     try {
-      const file = path.join(ROOT, 'userdata', principal.id, 'workspace', 'mood.json')
-      const data = JSON.parse(fs.readFileSync(file, 'utf-8'))
-      const mood = Math.max(-2, Math.min(2, Number(data.mood) || 0))
+      const st = readState(principal.id)
+      const view = evaluateState(st, new Date())
       res.json({
         ok: true,
-        mood,
-        state: String(data.state || ''),
-        special: String(data.special || ''),
-        updatedAt: data.updatedAt || '',
+        mood: Math.max(-2, Math.min(2, Number(st.mood) || 0)),
+        state: view.stateLabel,
+        special: view.special,
+        energy: Math.round(Number(st.energy) || 0),
+        affection: Math.round(Number(st.affection) || 0),
+        updatedAt: st.updatedAt || '',
       })
     } catch {
       res.json({ ok: true, mood: 0, state: '平静', special: '' })

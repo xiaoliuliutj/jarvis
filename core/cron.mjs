@@ -11,7 +11,7 @@ import fs from 'fs'
 import path from 'path'
 import { listPrincipals } from './principals.mjs'
 import { readCrons, writeCrons } from './user-store.mjs'
-import { sleepWindow } from './mood.mjs'
+import { sleepWindow } from './state.mjs'
 import { principalDir, ensureDir } from './paths.mjs'
 
 export function matchesNow(schedule, now = new Date()) {

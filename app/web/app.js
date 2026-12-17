@@ -1621,7 +1621,7 @@
     return `hsl(${hue}, 52%, 42%)`
   }
 
-  function renderMoodBadge(mood, special) {
+  function renderMoodBadge(mood, special, energy, affection) {
     if (!el.moodBadge) return
     const m = Math.max(-2, Math.min(2, Number(mood) || 0))
     const rawSpecial = String(special || '').trim()
@@ -1655,14 +1655,17 @@
     el.moodBadge.style.setProperty('--mood-color', moodColor(m))
     el.moodBadge.classList.toggle('mood-special', !!rawSpecial)
     el.moodBadge.classList.remove('hidden')
-    el.moodBadge.title = `当前心情：${label}（${degree}）${rawSpecial ? `｜特殊状态：${rawSpecial}` : ''}`
+    const extra = []
+    if (Number.isFinite(Number(energy))) extra.push(`精力 ${Math.round(Number(energy))}/100`)
+    if (Number.isFinite(Number(affection))) extra.push(`亲密度 ${Math.round(Number(affection))}/100`)
+    el.moodBadge.title = `当前心情：${label}（${degree}）${rawSpecial ? `｜特殊状态：${rawSpecial}` : ''}${extra.length ? `｜${extra.join('｜')}` : ''}`
   }
 
   async function loadMood() {
     if (!state.token || !el.moodBadge) return
     try {
       const data = await api('/api/v1/mood')
-      renderMoodBadge(data.mood, data.special)
+      renderMoodBadge(data.mood, data.special, data.energy, data.affection)
     } catch {
       // 心情只是装饰，失败不打扰
     }
