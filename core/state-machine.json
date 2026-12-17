@@ -153,7 +153,7 @@
     "sleep": {
       "bedStartHour": 0,
       "defaultStartSpanMin": 30,
-      "workPlanFromHour": 21,
+      "workPlanFromHour": 0,
       "workWindDownMinMin": 5,
       "workWindDownMaxMin": 30,
       "latestSleepStartHour": 1,

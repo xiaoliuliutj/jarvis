@@ -744,28 +744,27 @@ export function stateSet(principalId, attr, value, { reason = '', now = new Date
 }
 
 /**
- * 晚间"真干活"结束：安排今晚的入睡时间。
- *   - 只在 21:00–01:00 之间生效（workPlanFromHour ~ latestSleepStartHour）
+ * 「过了 00:00 还在真干活」结束时，安排今晚顺延的入睡时间。
+ *   - 只在 00:00–01:00 之间生效（workPlanFromHour ~ latestSleepStartHour）；
+ *     12 点前干完活不改变入睡时间（照旧 00:00–00:30 默认睡）
  *   - 入睡点 = 结束时刻 + 睡眠预备时间（按精力/困意缩短，5~30 分钟，floor = workWindDownMinMin）
  *   - 算出来超过 01:00 → 今晚不自动切睡眠（startAt: null，只喊困）
- *   - 睡眠中 / 被叫起来干活期间不重排（交给 wake_for_work / sleep_again 流程）
  */
 export function markWorkEnded(principalId, { now = new Date() } = {}) {
   const def = readDefinition()
   const state = readState(principalId, def)
   if (state.workAwake) return { updated: false, reason: 'work_awake' }
-  if (isSleeping(now, def, state)) return { updated: false, reason: 'sleeping' }
 
   const sr = def.rules?.sleep || {}
-  const fromHour = Number(sr.workPlanFromHour ?? 21)
+  const fromHour = Number(sr.workPlanFromHour ?? 0)
   const latestH = Number(sr.latestSleepStartHour ?? 1)
   const hour = now.getHours() + now.getMinutes() / 60
-  const eligible = hour >= fromHour || hour < latestH
-  if (!eligible) return { updated: false, reason: 'not_evening' }
+  const eligible = hour >= fromHour && hour < latestH
+  if (!eligible) return { updated: false, reason: 'not_late' }
 
-  // 目标 nightKey（第二天醒来的日期）：00:xx 归今天，晚上归明天
+  // 目标 nightKey（第二天醒来的日期）；默认 fromHour=0 时就是今天
   const base = dayStart(now)
-  if (hour >= fromHour) base.setDate(base.getDate() + 1)
+  if (hour >= 12) base.setDate(base.getDate() + 1)
   const nightKey = dayKey(base)
   const limit = base.getTime() + latestH * HOUR
 

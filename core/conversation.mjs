@@ -456,12 +456,14 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       turns: result.turns ?? 0,
     })
 
-    // 晚间「真干活」结束：安排今晚的入睡时间（干完 + 5~30 分钟内；纯闲聊/表情不算）
+    // 过了 00:00 的「真干活」结束：安排今晚顺延的入睡时间（结束 + 5~30 分钟内；纯闲聊/表情不算）。
+    // 睡眠中被叫起来干活的回合（调过 wake_for_work）交给 sleep_again 处理，不在这里重排。
     try {
       if (!isCron) {
         const CHAT_ONLY_TOOLS = new Set(['mcp__state__state', 'mcp__abstract_image__abstract_image'])
         const didWork = toolRecords.some(r => r.name && !CHAT_ONLY_TOOLS.has(r.name))
-        if (didWork) markWorkEnded(principalId, { now: new Date() })
+        const wokenForWork = toolRecords.some(r => r.name === 'mcp__state__state' && r.input?.name === 'wake_for_work')
+        if (didWork && !wokenForWork) markWorkEnded(principalId, { now: new Date() })
       }
     } catch (err) {
       logWarn('state.work_end.fail', err.message, { principalId })

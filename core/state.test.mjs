@@ -331,11 +331,16 @@ test('状态卡：含状态/精力/亲密度/表现/提示字段', () => {
   assert.match(card, /通用规则/)
 })
 
-test('晚间最后一次真干活结束：5~30 分钟内入睡，且后一次活会重排', () => {
+test('过 00:00 还在真干活：最后结束 + 5~30 分钟内入睡，12 点前干完不算', () => {
   const id = newPrincipal()
   const realRandom = Math.random
   try {
-    const now = new Date(2026, 11, 17, 23, 10, 0)
+    // 晚上 9 点干完：不影响入睡，照旧 00:00-00:30 默认睡
+    writeState(id, baseState({ energy: 100, mood: 0 }))
+    const early = markWorkEnded(id, { now: new Date(2026, 11, 17, 21, 0, 0) })
+    assert.equal(early.updated, false)
+
+    const now = new Date(2026, 11, 18, 0, 10, 0)
     writeState(id, baseState({ energy: 100, mood: 0 }))
     Math.random = () => 0.5 // delay = 5 + 0.5*(30-5) = 17.5 分钟
     const out = markWorkEnded(id, { now })
@@ -349,7 +354,7 @@ test('晚间最后一次真干活结束：5~30 分钟内入睡，且后一次活
     assert.equal(isSleeping(new Date(start + 60_000), def, st), true)
 
     // 更晚又干了一次活（还在睡眠预备期里）：入睡时间跟着重排到更晚
-    const later = new Date(2026, 11, 17, 23, 20, 0)
+    const later = new Date(2026, 11, 18, 0, 20, 0)
     const out2 = markWorkEnded(id, { now: later })
     assert.equal(out2.updated, true)
     assert.ok(Date.parse(out2.startAt) > Date.parse(out.startAt))
@@ -366,10 +371,10 @@ test('越困睡眠预备时间越短，但不短于最小值', () => {
   try {
     Math.random = () => 0.5
     writeState(id, baseState({ energy: 0, mood: 0 }))
-    const low = markWorkEnded(id, { now: new Date(2026, 11, 17, 22, 0, 0) })
+    const low = markWorkEnded(id, { now: new Date(2026, 11, 18, 0, 5, 0) })
     assert.equal(Math.round(low.delayMin), 5) // 精力 0 → 只剩最小值 5 分钟
     writeState(id, baseState({ energy: 100, mood: 0 }))
-    const high = markWorkEnded(id, { now: new Date(2026, 11, 17, 22, 0, 0) })
+    const high = markWorkEnded(id, { now: new Date(2026, 11, 18, 0, 5, 0) })
     assert.ok(high.delayMin > low.delayMin && high.delayMin <= 30)
   } finally {
     Math.random = realRandom
