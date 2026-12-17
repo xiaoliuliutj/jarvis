@@ -34,6 +34,7 @@ tools/computer-use/profile/
 tools/computer-use/*.png
 # ── 本地运行时 / 第三方二进制 / 截图产物 ───────────────
 tools/redis/
+tools/ffmpeg/
 extensions/browser-control/shots/
 
 # ── 环境变量文件 ──────────────────────────────────────
