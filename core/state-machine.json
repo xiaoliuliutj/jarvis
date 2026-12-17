@@ -148,7 +148,8 @@
       "bedStartHour": 0,
       "bedStartSpanMin": 60,
       "wakeStartHour": 7,
-      "wakeSpanMin": 60
+      "wakeSpanMin": 60,
+      "napBeforeWakeHours": 3
     },
     "wakeSettlement": {
       "gainMin": 0.8,

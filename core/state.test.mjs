@@ -114,10 +114,10 @@ test('夜间打断：睡眠中聊天计数并扣属性，状态带睡眠被打�
   }
 })
 
-test('睡眠时段叫起来干活：wake_for_work 撤销打断并切为醒着，sleep_again 回笼觉', () => {
+test('睡眠时段叫起来干活：wake_for_work 撤销打断并切为醒着，凌晨干完是普通睡眠', () => {
   const id = newPrincipal()
   try {
-    const now = new Date(2026, 11, 17, 3, 0, 0) // 必在睡眠窗口内
+    const now = new Date(2026, 11, 17, 3, 0, 0) // 必在睡眠窗口内，离起床还早
     writeState(id, baseState({ mood: 0, energy: 80 }))
     // 这一轮进来先被当成夜间打断（和真实 prepareState 一致）
     const p = prepareState(id, { isChat: true, now })
@@ -143,8 +143,34 @@ test('睡眠时段叫起来干活：wake_for_work 撤销打断并切为醒着，
     assert.ok(p2.view.modifiers.some(m => m.id === 'work_awake'))
     assert.match(p2.line, /sleep_again/)
 
-    // 干完活回笼觉
+    // 凌晨干完活回去睡：普通睡眠，不算回笼觉
     const back = stateEvent(id, 'sleep_again', { now: new Date(now.getTime() + 120_000) })
+    assert.equal(back.state.workAwake, false)
+    assert.equal(back.state.napAt, null)
+    assert.ok(back.view.modifiers.some(m => m.id === 'sleeping'))
+    assert.ok(!back.view.modifiers.some(m => m.id === 'nap'))
+    assert.notEqual(back.view.special, '回笼觉')
+  } finally {
+    cleanup(id)
+  }
+})
+
+test('起床前被叫起来干活：干完回去睡才算回笼觉', () => {
+  const id = newPrincipal()
+  try {
+    const day = new Date(2026, 11, 17, 12, 0, 0)
+    const { wake } = sleepWindow(day, def)
+    const now = new Date(wake - 30 * 60_000) // 起床前 30 分钟，仍在睡眠窗口内
+    assert.ok(isSleeping(now, def))
+    writeState(id, baseState({
+      mood: 0, energy: 80,
+      lastWakeupAt: new Date(wake - 24 * 3600_000).toISOString(),
+      lastEnergyAt: now.toISOString(),
+      lastDriftAt: now.toISOString(),
+    }))
+    prepareState(id, { isChat: true, now })
+    stateEvent(id, 'wake_for_work', { now: new Date(now.getTime() + 5000) })
+    const back = stateEvent(id, 'sleep_again', { now: new Date(now.getTime() + 60_000) })
     assert.equal(back.state.workAwake, false)
     assert.ok(back.state.napAt)
     assert.ok(back.view.modifiers.some(m => m.id === 'nap'))

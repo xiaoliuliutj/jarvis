@@ -638,7 +638,11 @@ export function stateEvent(principalId, name, { note = '', now = new Date() } = 
   } else if (name === 'sleep_again') {
     if (isSleeping(now, def) && state.workAwake) {
       state.workAwake = false
-      state.napAt = now.toISOString()
+      // 只有快起床时（离自然醒 ≤ napBeforeWakeHours 小时）回去睡才叫回笼觉；
+      // 凌晨干完活回去睡就是普通睡眠
+      const { wake } = sleepWindow(now, def)
+      const napWindowH = Number(def.rules?.sleep?.napBeforeWakeHours) || 3
+      state.napAt = wake - now.getTime() <= napWindowH * HOUR ? now.toISOString() : null
     } else if (!isSleeping(now, def)) {
       state.workAwake = false
       state.napAt = null
