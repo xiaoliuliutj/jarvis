@@ -121,6 +121,8 @@ function defaultState(def) {
     lastDriftAt: null,
     lastEnergyAt: null,
     lastInterruptAt: null,
+    lastTalkAt: null,
+    neglectCount: 0,
     events: [],
     lastHints: [],
     lastSet: null,
@@ -152,6 +154,7 @@ function migrateFromMood(principalId, def) {
     s.driftTrend = old.driftTrend === 1 || old.driftTrend === -1 ? old.driftTrend : 0
     s.driftTrendUntil = old.driftTrendUntil || null
     s.lastDriftAt = old.updatedAt || null
+    s.lastTalkAt = old.lastTalkAt || null
     s.lastEnergyAt = new Date().toISOString()
     s.events = []
     s.updatedAt = old.updatedAt || null
@@ -343,6 +346,7 @@ function pushEvent(state, name, ev, now, note, def) {
     at: now.toISOString(),
     label: note || ev.memory || name,
     effects,
+    reaction: ev.reaction || '',
   }
   state.events = [...(state.events || []), entry].slice(-limit)
   return entry
@@ -363,6 +367,36 @@ function settleInterrupt(state, now, isChat, def) {
   state.lastInterruptAt = now.toISOString()
   const ev = def.events?.night_interrupt
   if (ev) applyEffects(state, 'night_interrupt', ev, now, null, def)
+  return true
+}
+
+/**
+ * 被冷落：上一次聊天距今超过 rules.neglect.afterHours 后，每次聊天结算时按间隔补扣
+ * （每次间隔 repeatHours 一次，最多 maxStacks 次）；聊天后由 prepareState 重置计数。
+ */
+function settleNeglect(state, now, def) {
+  const rule = def.rules?.neglect
+  if (!rule || !rule.afterHours) return false
+  const last = state.lastTalkAt ? Date.parse(state.lastTalkAt) : 0
+  if (!last) return false
+  const elapsed = now.getTime() - last
+  if (elapsed < rule.afterHours * HOUR) return false
+  const already = Math.max(0, Number(state.neglectCount) || 0)
+  const max = Math.max(1, Number(rule.maxStacks) || 3)
+  if (already >= max) return false
+  const repeatH = Math.max(1, Number(rule.repeatHours) || rule.afterHours)
+  const extra = Math.floor(Math.max(0, elapsed - rule.afterHours * HOUR) / (repeatH * HOUR))
+  const times = Math.min(max - already, 1 + extra)
+  const ev = {
+    mood: Number(rule.mood) || 0,
+    affection: Number(rule.affection) || 0,
+    memory: rule.memory || '好久没和主人说话了',
+    reaction: rule.reaction || '',
+  }
+  for (let i = 0; i < times; i += 1) {
+    applyEffects(state, 'ignored', ev, now, null, def)
+  }
+  state.neglectCount = already + times
   return true
 }
 
@@ -477,6 +511,8 @@ export function buildStateCard(state, view, { isChat = true, hints = [], recentA
       return `${formatTime(e.at)} ${e.label}${eff ? `（${eff}）` : ''}`
     }).join('；')
     lines.push(`最近事件：${evText}`)
+    const latestReaction = events[0]?.reaction
+    if (latestReaction) lines.push(`事件反应：${latestReaction}`)
   } else {
     lines.push('最近事件：无')
   }
@@ -504,7 +540,10 @@ export function prepareState(principalId, { isChat = true, now = new Date(), rec
     settleWakeup(state, now, def)
     settleEnergy(state, now, def)
     settleDrift(state, now, def)
+    settleNeglect(state, now, def)
     settleInterrupt(state, now, true, def)
+    state.lastTalkAt = now.toISOString()
+    state.neglectCount = 0
     const hints = pickHints(def, state.lastHints)
     state.lastHints = hints
     state.updatedAt = now.toISOString()
@@ -554,7 +593,8 @@ export function stateEvent(principalId, name, { note = '', now = new Date() } = 
     .filter(([k]) => ['mood', 'energy', 'affection'].includes(k))
     .map(([k, v]) => formatDelta(k, v))
     .join('，')
-  const text = `已触发事件 ${name}${eff ? `（${eff}）` : ''} → ${summarizeAfter(state, view)}`
+  const reaction = ev.reaction ? `；反应：${ev.reaction}` : ''
+  const text = `已触发事件 ${name}${eff ? `（${eff}）` : ''} → ${summarizeAfter(state, view)}${reaction}`
   return { ok: true, text, state, view }
 }
 

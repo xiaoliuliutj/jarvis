@@ -196,6 +196,32 @@ test('漂移：按小时补算且限制在 ±1（不推极端）', () => {
   }
 })
 
+test('冷落：超过 8 小时没互动后补扣（最多 3 次），聊天后重置', () => {
+  const id = newPrincipal()
+  try {
+    const now = new Date(2026, 11, 17, 12, 0, 0)
+    const { wake } = sleepWindow(now, def)
+    writeState(id, baseState({
+      mood: 1,
+      energy: 80,
+      affection: 50,
+      lastTalkAt: new Date(now.getTime() - 20 * 3600_000).toISOString(),
+      lastWakeupAt: new Date(wake).toISOString(),
+      lastEnergyAt: now.toISOString(),
+      lastDriftAt: now.toISOString(),
+    }))
+    const p = prepareState(id, { isChat: true, now })
+    // 20 小时未聊：afterHours 8 / repeat 8 → 2 次 ignored：mood -0.6，affection -2
+    assert.ok(Math.abs(p.state.mood - 0.4) < 1e-6, `mood=${p.state.mood}`)
+    assert.ok(Math.abs(p.state.affection - 48) < 1e-6, `aff=${p.state.affection}`)
+    assert.equal(p.state.neglectCount, 0)
+    assert.ok(p.state.events.some(e => e.name === 'ignored'))
+    assert.equal(p.state.lastTalkAt, now.toISOString())
+  } finally {
+    cleanup(id)
+  }
+})
+
 test('迁移：旧 mood.json 自动转 state.json', () => {
   const id = newPrincipal()
   try {
@@ -222,7 +248,7 @@ test('迁移：旧 mood.json 自动转 state.json', () => {
 
 test('状态卡：含状态/精力/亲密度/表现/提示字段', () => {
   const now = new Date(2026, 11, 17, 12, 0, 0)
-  const st = baseState({ mood: 1.9, energy: 85, affection: 64, events: [{ name: 'praise', at: now.toISOString(), label: '被主人夸了', effects: { mood: 0.9, affection: 2 } }] })
+  const st = baseState({ mood: 1.9, energy: 85, affection: 64, events: [{ name: 'praise', at: now.toISOString(), label: '被主人夸了', effects: { mood: 0.9, affection: 2 }, reaction: '先别扭一下再露出高兴，不否认到底' }] })
   const v = evaluateState(st, now, def)
   const card = buildStateCard(st, v, { isChat: true, hints: ['动作落在耳朵上'], recentAssistant: ['（尾巴甩了甩）好的'], def })
   assert.match(card, /内部状态/)
@@ -230,6 +256,7 @@ test('状态卡：含状态/精力/亲密度/表现/提示字段', () => {
   assert.match(card, /精力 85\/100/)
   assert.match(card, /亲密度 64\/100（亲近）/)
   assert.match(card, /最近事件/)
+  assert.match(card, /事件反应/)
   assert.match(card, /表达提示/)
   assert.match(card, /通用规则/)
 })
