@@ -18,15 +18,57 @@ const DEF_FILE = path.join(import.meta.dirname, 'state-machine.json')
 const HOUR = 3600_000
 const MINUTE = 60_000
 
-let defCache = { mtimeMs: 0, def: null }
+let defCache = new Map() // file → { mtimeMs, def }
+let lastWarn = ''
 
-export function readDefinition() {
-  const st = fs.statSync(DEF_FILE)
-  if (defCache.def && defCache.mtimeMs === st.mtimeMs) return defCache.def
-  const def = JSON.parse(fs.readFileSync(DEF_FILE, 'utf-8'))
-  validateDefinition(def)
-  defCache = { mtimeMs: st.mtimeMs, def }
-  return def
+/** 定义文件读不到时的内置兜底：只保证状态机能运行，不追求表现力 */
+export const FALLBACK_DEFINITION = Object.freeze({
+  version: 0,
+  description: '内置兜底定义（state-machine.json 缺失或损坏时使用）',
+  attributes: {
+    mood: { min: -2, max: 2, default: 0 },
+    energy: { min: 0, max: 100, default: 80 },
+    affection: { min: 0, max: 100, default: 50 },
+  },
+  states: [{ id: 'calm', label: '平静', min: -2 }],
+  modifiers: [],
+  affectionLevels: [],
+  events: {},
+  rules: {},
+  styleWheel: {},
+  globalGuidance: [],
+})
+
+/**
+ * 读取并缓存状态机定义。
+ * 文件暂时缺失/损坏（git 切分支、写到一半、部署漏文件）不能让调用方崩溃：
+ * 有上次有效定义就沿用，否则退回内置兜底定义，只记一条日志。
+ */
+export function readDefinition(file = DEF_FILE) {
+  const cached = defCache.get(file)
+  try {
+    const st = fs.statSync(file)
+    if (cached && cached.mtimeMs === st.mtimeMs) return cached.def
+    const def = JSON.parse(fs.readFileSync(file, 'utf-8'))
+    validateDefinition(def)
+    defCache.set(file, { mtimeMs: st.mtimeMs, def })
+    lastWarn = ''
+    return def
+  } catch (err) {
+    const why = err?.code || err?.message || String(err)
+    if (cached?.def) {
+      warnOnce(`cached:${file}:${why}`, `状态机定义读取失败（${why}），继续使用上次有效定义`)
+      return cached.def
+    }
+    warnOnce(`fallback:${file}:${why}`, `状态机定义读取失败（${why}），使用内置兜底定义`)
+    return FALLBACK_DEFINITION
+  }
+}
+
+function warnOnce(key, message) {
+  if (lastWarn === key) return
+  lastWarn = key
+  console.error(`[state] ${message}`)
 }
 
 export function validateDefinition(def) {
@@ -796,8 +838,11 @@ export function stateStatus(principalId, { now = new Date() } = {}) {
 }
 
 export function reloadStateDefinition() {
-  defCache = { mtimeMs: 0, def: null }
+  defCache.clear()
   const def = readDefinition()
+  if (def === FALLBACK_DEFINITION) {
+    return { ok: false, text: '状态机定义读取失败（文件缺失或格式错误），当前使用内置兜底定义', def }
+  }
   return {
     ok: true,
     text: `状态机定义已重新加载：v${def.version}，${def.states.length} 个状态，${Object.keys(def.events).length} 个事件`,

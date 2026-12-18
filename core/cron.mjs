@@ -166,69 +166,86 @@ export function startCronManager({
   let lastMinuteKey = ''
 
   async function tick() {
-    const now = new Date()
-    const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}-${now.getMinutes()}`
-    if (minuteKey !== lastMinuteKey) {
-      fired.clear()
-      lastMinuteKey = minuteKey
-    }
-
-    const principals = listPrincipals()
-      .filter(p => !principalIds || principalIds.includes(p.id))
-      .filter(p => !principalFilter || principalFilter(p))
-    for (const principal of principals) {
-      let principalState = null
-      const getPrincipalState = () => {
-        if (!principalState) {
-          try { principalState = readState(principal.id) } catch { principalState = null }
-        }
-        return principalState
+    // 定时器回调里的异常没人接会直接把整个进程带走（12-18 状态机定义文件缺失崩溃），
+    // 这里层层兜住：任何一处出错只跳过当轮/当个任务，下一轮照常跑。
+    try {
+      const now = new Date()
+      const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}-${now.getMinutes()}`
+      if (minuteKey !== lastMinuteKey) {
+        fired.clear()
+        lastMinuteKey = minuteKey
       }
-      for (const task of readCrons(principal.id)) {
-        if (!task.enabled) continue
-        const key = `${principal.id}:${task.id}`
 
-        let due = false
-        if (task.schedule?.at !== undefined) {
-          // 一次性节点唤醒：到点触发一次；无论是否真的发消息，任务都删掉。
-          // 过期超过 2 小时不补发（App 可能中途没开），安静时段也不打扰。
-          const nowMs = Date.now()
-          if (!isAtDue(task.schedule, nowMs)) continue
-          removeOneShotTask(principal.id, task.id)
-          if (isAtExpired(task.schedule, nowMs)) continue
-          if (task.schedule.quietHours && inQuietHours(task.schedule.quietHours, now)) continue
-          if (!claimMinuteSlot(principal.id, task.id, minuteKey)) continue
-          fired.add(key)
-          due = true
-        } else if (task.schedule?.idleHours) {
-          // 空闲触发：多久没见到主人（用户互动）才触发
-          due = isIdleDue(task.schedule, {
-            now: Date.now(),
-            lastActivity: getLastActivity(principal.id),
-            nextFireAt: idleNextFire.get(key),
-          })
-          if (due) idleNextFire.set(key, nextIdleFireAt(task.schedule, Date.now()))
-        } else {
-          if (!matchesNow(task.schedule, now, getPrincipalState())) continue
-          if (fired.has(key)) continue
-          if (!claimMinuteSlot(principal.id, task.id, minuteKey)) continue
-          fired.add(key)
-          due = true
-        }
-        if (!due) continue
-
-        onEvent({ type: 'cron_start', principalId: principal.id, taskId: task.id })
-        enqueue(principal.id, async () => {
-          try {
-            const result = await runTask(principal, task)
-            await deliver(principal, task, result)
-            onEvent({ type: 'cron_done', principalId: principal.id, taskId: task.id })
-          } catch (err) {
-            console.error(`[cron] ${principal.id}/${task.id} 失败:`, err.message)
-            onEvent({ type: 'cron_error', principalId: principal.id, taskId: task.id, error: err.message })
+      const principals = listPrincipals()
+        .filter(p => !principalIds || principalIds.includes(p.id))
+        .filter(p => !principalFilter || principalFilter(p))
+      for (const principal of principals) {
+        let principalState = null
+        const getPrincipalState = () => {
+          if (!principalState) {
+            try { principalState = readState(principal.id) } catch { principalState = null }
           }
-        })
+          return principalState
+        }
+        let tasks
+        try {
+          tasks = readCrons(principal.id)
+        } catch (err) {
+          console.error(`[cron] 读取任务列表失败 ${principal.id}:`, err?.message || err)
+          continue
+        }
+        for (const task of tasks) {
+          if (!task.enabled) continue
+          try {
+            const key = `${principal.id}:${task.id}`
+
+            let due = false
+            if (task.schedule?.at !== undefined) {
+              // 一次性节点唤醒：到点触发一次；无论是否真的发消息，任务都删掉。
+              // 过期超过 2 小时不补发（App 可能中途没开），安静时段也不打扰。
+              const nowMs = Date.now()
+              if (!isAtDue(task.schedule, nowMs)) continue
+              removeOneShotTask(principal.id, task.id)
+              if (isAtExpired(task.schedule, nowMs)) continue
+              if (task.schedule.quietHours && inQuietHours(task.schedule.quietHours, now)) continue
+              if (!claimMinuteSlot(principal.id, task.id, minuteKey)) continue
+              fired.add(key)
+              due = true
+            } else if (task.schedule?.idleHours) {
+              // 空闲触发：多久没见到主人（用户互动）才触发
+              due = isIdleDue(task.schedule, {
+                now: Date.now(),
+                lastActivity: getLastActivity(principal.id),
+                nextFireAt: idleNextFire.get(key),
+              })
+              if (due) idleNextFire.set(key, nextIdleFireAt(task.schedule, Date.now()))
+            } else {
+              if (!matchesNow(task.schedule, now, getPrincipalState())) continue
+              if (fired.has(key)) continue
+              if (!claimMinuteSlot(principal.id, task.id, minuteKey)) continue
+              fired.add(key)
+              due = true
+            }
+            if (!due) continue
+
+            onEvent({ type: 'cron_start', principalId: principal.id, taskId: task.id })
+            enqueue(principal.id, async () => {
+              try {
+                const result = await runTask(principal, task)
+                await deliver(principal, task, result)
+                onEvent({ type: 'cron_done', principalId: principal.id, taskId: task.id })
+              } catch (err) {
+                console.error(`[cron] ${principal.id}/${task.id} 失败:`, err.message)
+                onEvent({ type: 'cron_error', principalId: principal.id, taskId: task.id, error: err.message })
+              }
+            })
+          } catch (err) {
+            console.error(`[cron] 检查任务异常 ${principal.id}/${task?.id || '?'}:`, err?.message || err)
+          }
+        }
       }
+    } catch (err) {
+      console.error('[cron] 调度轮询异常（跳过本轮）:', err?.stack || err)
     }
   }
 

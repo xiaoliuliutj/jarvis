@@ -1,9 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {
   readDefinition,
+  validateDefinition,
+  FALLBACK_DEFINITION,
   evaluateState,
   buildStateCard,
   readState,
@@ -427,4 +430,31 @@ test('reload 定义', () => {
   const out = reloadStateDefinition()
   assert.equal(out.ok, true)
   assert.ok(out.def.states.length === 7)
+})
+
+test('定义文件缺失：不抛错——有旧定义沿用旧定义，否则用内置兜底', () => {
+  // 1) 从没成功读过的文件：退回内置兜底，兜底能通过校验、能正常求值
+  const missing = path.join(os.tmpdir(), `jarvis-no-such-def-${process.pid}-${Date.now()}.json`)
+  const fallback = readDefinition(missing)
+  assert.equal(fallback, FALLBACK_DEFINITION)
+  assert.equal(validateDefinition(fallback), true)
+  const now = new Date(2026, 11, 18, 12, 0, 0)
+  const view = evaluateState(baseState({ mood: 0.5, energy: 50 }), now, fallback)
+  assert.ok(view.moodState.label)
+  assert.ok(Number.isFinite(sleepWindow(now, fallback).start))
+
+  // 2) 曾经读到过：文件被删后沿用上次有效定义
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-state-def-'))
+  const tmpDef = path.join(dir, 'state-machine.json')
+  try {
+    fs.copyFileSync(path.join(import.meta.dirname, 'state-machine.json'), tmpDef)
+    const first = readDefinition(tmpDef)
+    assert.equal(first.states.length, def.states.length)
+    fs.unlinkSync(tmpDef)
+    const second = readDefinition(tmpDef)
+    assert.equal(second.version, def.version)
+    assert.equal(second.states.length, def.states.length)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
