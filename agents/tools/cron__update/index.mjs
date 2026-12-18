@@ -25,8 +25,9 @@ server.tool(
     idleHours: z.number().min(0.5).optional().describe('切换为空闲触发：用户多少小时无互动后触发'),
     refireHours: z.number().min(1).optional().describe('空闲触发的再次触发间隔（小时）'),
     prompt: z.string().optional(),
+    summary: z.string().optional().describe('给用户看的一句话简介'),
   },
-  async ({ id, principalId, enabled, hour, minute, dayOfWeek, idleHours, refireHours, prompt }) => {
+  async ({ id, principalId, enabled, hour, minute, dayOfWeek, idleHours, refireHours, prompt, summary }) => {
     const target = principalId || callerId
     if (role !== 'maintainer' && target !== callerId) {
       return { content: [{ type: 'text', text: '❌ 只能修改自己的定时任务。' }] }
@@ -38,6 +39,7 @@ server.tool(
 
     if (enabled !== undefined) cron.enabled = enabled
     if (prompt !== undefined) cron.prompt = prompt
+    if (summary !== undefined) cron.summary = String(summary || '').trim().slice(0, 60)
     if (idleHours !== undefined) {
       cron.schedule = { idleHours, ...(refireHours !== undefined ? { refireHours } : {}) }
     } else if (hour !== undefined || minute !== undefined || dayOfWeek !== undefined) {

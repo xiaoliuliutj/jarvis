@@ -27,9 +27,10 @@ server.tool(
     idleHours: z.number().min(0.5).optional().describe('空闲触发：用户多少小时没有互动后触发（与 hour/minute 互斥）'),
     refireHours: z.number().min(1).optional().describe('空闲触发后，每隔多少小时允许再次触发（默认同 idleHours）'),
     prompt: z.string().describe('触发时执行的 prompt'),
+    summary: z.string().optional().describe('给用户看的一句话简介（App 任务列表 / 消息标识里展示）'),
     principalId: z.string().optional().describe('仅 main 可用：给指定用户创建'),
   },
-  async ({ id, enabled = true, hour, minute, dayOfWeek, at, idleHours, refireHours, prompt, principalId }) => {
+  async ({ id, enabled = true, hour, minute, dayOfWeek, at, idleHours, refireHours, prompt, summary, principalId }) => {
     const target = principalId || callerId
     if (role !== 'maintainer' && target !== callerId) {
       return { content: [{ type: 'text', text: '❌ 只能给自己创建定时任务。' }] }
@@ -62,6 +63,7 @@ server.tool(
       enabled,
       schedule,
       prompt,
+      ...(summary ? { summary: String(summary).trim().slice(0, 60) } : {}),
       createdAt: new Date().toISOString(),
     })
     writeCrons(target, crons)

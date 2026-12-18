@@ -68,6 +68,11 @@
     usageMessageTotal: 0,
     usageRequestKey: '',
     usageFetchedAt: 0,
+    tasks: null,
+    tasksLoading: false,
+    editScheduleId: '',
+    editCronId: '',
+    archiveCronId: '',
     context: null,
     compactRunning: false,
     editingModelId: null,
@@ -90,6 +95,7 @@
       chat: $('view-chat'),
       tools: $('view-tools'),
       usage: $('view-usage'),
+      tasks: $('view-tasks'),
       settings: $('view-settings'),
     },
     navButtons: Array.from(document.querySelectorAll('.nav-btn')),
@@ -154,6 +160,47 @@
     usagePriceCurrency: $('usagePriceCurrency'),
     usagePriceSave: $('usagePriceSave'),
     usagePriceStatus: $('usagePriceStatus'),
+    taskRefreshBtn: $('taskRefreshBtn'),
+    addScheduleBtn: $('addScheduleBtn'),
+    addCronBtn: $('addCronBtn'),
+    scheduleList: $('scheduleList'),
+    cronList: $('cronList'),
+    scheduleModal: $('scheduleModal'),
+    scheduleModalTitle: $('scheduleModalTitle'),
+    scheduleModalClose: $('scheduleModalClose'),
+    scheduleTitleInput: $('scheduleTitleInput'),
+    scheduleStartInput: $('scheduleStartInput'),
+    scheduleRemindInput: $('scheduleRemindInput'),
+    scheduleNotesInput: $('scheduleNotesInput'),
+    schedulePriorityInput: $('schedulePriorityInput'),
+    scheduleDeleteBtn: $('scheduleDeleteBtn'),
+    scheduleSaveBtn: $('scheduleSaveBtn'),
+    cronModal: $('cronModal'),
+    cronModalTitle: $('cronModalTitle'),
+    cronModalClose: $('cronModalClose'),
+    cronIdInput: $('cronIdInput'),
+    cronSummaryInput: $('cronSummaryInput'),
+    cronRuleType: $('cronRuleType'),
+    cronRuleWeekly: $('cronRuleWeekly'),
+    cronRuleHM: $('cronRuleHM'),
+    cronRuleMinuteOnly: $('cronRuleMinuteOnly'),
+    cronRuleOnce: $('cronRuleOnce'),
+    cronRuleIdle: $('cronRuleIdle'),
+    cronDowInput: $('cronDowInput'),
+    cronHourInput: $('cronHourInput'),
+    cronMinuteInput: $('cronMinuteInput'),
+    cronMinuteOnlyInput: $('cronMinuteOnlyInput'),
+    cronOnceInput: $('cronOnceInput'),
+    cronIdleHoursInput: $('cronIdleHoursInput'),
+    cronRefireInput: $('cronRefireInput'),
+    cronPromptInput: $('cronPromptInput'),
+    cronEnabledInput: $('cronEnabledInput'),
+    cronDeleteBtn: $('cronDeleteBtn'),
+    cronSaveBtn: $('cronSaveBtn'),
+    cronArchiveModal: $('cronArchiveModal'),
+    cronArchiveTitle: $('cronArchiveTitle'),
+    cronArchiveClose: $('cronArchiveClose'),
+    cronArchiveList: $('cronArchiveList'),
     personaEntry: $('personaEntry'),
     personaSummary: $('personaSummary'),
     personaPreview: $('personaPreview'),
@@ -1848,7 +1895,7 @@
       const ts = msg.timestamp || new Date().toISOString()
       // 增量同步可能已经把同一条回复写进列表，这里再兜一层
       if (state.messages.some(m => messagesLookSame(m, { role: 'bot', text: msg.text, ts }))) return
-      appendMessage({ role: 'bot', text: msg.text, ts, tag: msg.tag || '' })
+      appendMessage({ role: 'bot', text: msg.text, ts, tag: msg.tag || '', cronSummary: msg.cronSummary || '' })
       refreshContext()
       if (state.tab === 'chat' && document.visibilityState === 'visible') markReadSoon()
       else setUnread(state.unread + 1)
@@ -2278,6 +2325,452 @@
     }
   }
 
+  // ── 任务栏（日程 + 定时任务）────────────────────────────────────────────
+
+  function taskPad(n) { return String(n).padStart(2, '0') }
+
+  function toLocalInputValue(iso) {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return ''
+    return `${d.getFullYear()}-${taskPad(d.getMonth() + 1)}-${taskPad(d.getDate())}T${taskPad(d.getHours())}:${taskPad(d.getMinutes())}`
+  }
+
+  function formatTaskTime(iso) {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return String(iso || '')
+    return `${taskPad(d.getMonth() + 1)}-${taskPad(d.getDate())} ${taskPad(d.getHours())}:${taskPad(d.getMinutes())}`
+  }
+
+  function scheduleStatusText(s, now) {
+    if (s.status === 'done') return '已完成'
+    if (s.status === 'cancelled') return '已取消'
+    if (s.status === 'pending') {
+      if (s.reminderSentAt) return '已提醒'
+      return new Date(s.startAt).getTime() < now ? '已过期' : '待提醒'
+    }
+    return s.status || ''
+  }
+
+  async function loadTasks() {
+    if (state.tasksLoading) return
+    state.tasksLoading = true
+    try {
+      const data = await api('/api/v1/tasks')
+      state.tasks = data
+      renderTasks()
+    } catch (err) {
+      el.scheduleList.textContent = `加载失败：${err.message}`
+    } finally {
+      state.tasksLoading = false
+    }
+  }
+
+  function renderTasks() {
+    const data = state.tasks
+    if (!data) return
+    const now = Date.parse(data.now) || Date.now()
+    renderScheduleList(data.schedules || [], now)
+    renderCronList(data.crons || [])
+  }
+
+  function renderScheduleList(items, now) {
+    el.scheduleList.textContent = ''
+    if (!items.length) {
+      const empty = document.createElement('div')
+      empty.className = 'task-empty'
+      empty.textContent = '还没有日程，点右上角「＋ 日程」新建一条'
+      el.scheduleList.appendChild(empty)
+      return
+    }
+    const upcoming = items
+      .filter(s => s.status === 'pending' && Date.parse(s.startAt) >= now - 5 * 60000)
+      .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt))
+    const upcomingIds = new Set(upcoming.map(s => s.id))
+    const rest = items
+      .filter(s => !upcomingIds.has(s.id))
+      .sort((a, b) => Date.parse(b.startAt) - Date.parse(a.startAt))
+
+    for (const s of upcoming) el.scheduleList.appendChild(buildScheduleCard(s, now))
+    if (rest.length) {
+      const details = document.createElement('details')
+      details.className = 'task-more'
+      const summary = document.createElement('summary')
+      summary.textContent = `更早的日程（${rest.length}）`
+      details.appendChild(summary)
+      for (const s of rest.slice(0, 30)) details.appendChild(buildScheduleCard(s, now))
+      el.scheduleList.appendChild(details)
+    }
+  }
+
+  function buildScheduleCard(s, now) {
+    const card = document.createElement('div')
+    card.className = 'task-card' + (s.status !== 'pending' ? ' done' : '')
+
+    const head = document.createElement('div')
+    head.className = 'task-card-head'
+    const title = document.createElement('span')
+    title.className = 'task-title'
+    title.textContent = s.title || '（无标题）'
+    const st = document.createElement('span')
+    st.className = 'task-status'
+    st.textContent = scheduleStatusText(s, now)
+    head.append(title, st)
+
+    const meta = document.createElement('div')
+    meta.className = 'task-meta'
+    meta.textContent = `时间 ${formatTaskTime(s.startAt)} ｜ 提前 ${s.remindBeforeMinutes || 0} 分钟`
+    card.append(head, meta)
+
+    if (s.notes) {
+      const notes = document.createElement('div')
+      notes.className = 'task-notes'
+      notes.textContent = s.notes
+      card.appendChild(notes)
+    }
+    if (s.outcome) {
+      const oc = document.createElement('div')
+      oc.className = 'task-notes'
+      oc.textContent = `结果：${s.outcome}`
+      card.appendChild(oc)
+    }
+
+    const actions = document.createElement('div')
+    actions.className = 'task-actions'
+    const mk = (label, act, cls) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ghost-btn compact' + (cls ? ' ' + cls : '')
+      b.dataset.act = act
+      b.dataset.id = s.id
+      b.textContent = label
+      actions.appendChild(b)
+    }
+    mk('编辑', 'schedule-edit')
+    if (s.status === 'pending') mk('完成', 'schedule-done')
+    mk('删除', 'schedule-delete', 'danger-btn')
+    card.appendChild(actions)
+    return card
+  }
+
+  function renderCronList(items) {
+    el.cronList.textContent = ''
+    if (!items.length) {
+      const empty = document.createElement('div')
+      empty.className = 'task-empty'
+      empty.textContent = '还没有定时任务，点右上角「＋ 定时任务」新建一条'
+      el.cronList.appendChild(empty)
+      return
+    }
+    for (const c of items) el.cronList.appendChild(buildCronCard(c))
+  }
+
+  function cronLastText(last) {
+    if (!last) return '暂无记录'
+    const time = formatTaskTime(last.at)
+    if (last.isError) return `${time} · 失败`
+    if (last.silent) return `${time} · 静默（无提醒）`
+    const text = String(last.text || '').replace(/\s+/g, ' ').trim()
+    return `${time} · ${text.length > 120 ? text.slice(0, 120) + '…' : text}`
+  }
+
+  function buildCronCard(c) {
+    const card = document.createElement('div')
+    card.className = 'task-card' + (c.enabled ? '' : ' off')
+
+    const head = document.createElement('div')
+    head.className = 'task-card-head'
+    const title = document.createElement('span')
+    title.className = 'task-title'
+    title.textContent = c.summary || c.id
+    const st = document.createElement('span')
+    st.className = 'task-status'
+    st.textContent = c.enabled ? '启用' : '停用'
+    head.append(title, st)
+
+    const meta = document.createElement('div')
+    meta.className = 'task-meta'
+    meta.textContent = `${c.scheduleText || '未设置时间'} ｜ id: ${c.id}`
+
+    const last = document.createElement('div')
+    last.className = 'task-last'
+    last.textContent = `最近：${cronLastText(c.last)}`
+
+    const actions = document.createElement('div')
+    actions.className = 'task-actions'
+    const mk = (label, act, cls) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ghost-btn compact' + (cls ? ' ' + cls : '')
+      b.dataset.act = act
+      b.dataset.id = c.id
+      b.textContent = label
+      actions.appendChild(b)
+    }
+    mk('编辑', 'cron-edit')
+    mk(c.enabled ? '停用' : '启用', 'cron-toggle')
+    mk('记录', 'cron-history')
+    mk('删除', 'cron-delete', 'danger-btn')
+
+    card.append(head, meta, last, actions)
+    return card
+  }
+
+  el.scheduleList.addEventListener('click', async (e) => {
+    const btn = e.target.closest && e.target.closest('button[data-act]')
+    if (!btn) return
+    const id = btn.dataset.id
+    const item = (state.tasks?.schedules || []).find(s => s.id === id)
+    if (!item) return
+    if (btn.dataset.act === 'schedule-edit') {
+      openScheduleModal(item)
+    } else if (btn.dataset.act === 'schedule-done') {
+      try {
+        await api(`/api/v1/schedules/${encodeURIComponent(id)}`, { method: 'PUT', body: { status: 'done' } })
+        flash('已标记完成')
+        loadTasks()
+      } catch (err) { flash(`操作失败：${err.message}`) }
+    } else if (btn.dataset.act === 'schedule-delete') {
+      if (!confirm(`删除日程「${item.title}」？`)) return
+      try {
+        await api(`/api/v1/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' })
+        flash('已删除')
+        loadTasks()
+      } catch (err) { flash(`删除失败：${err.message}`) }
+    }
+  })
+
+  el.cronList.addEventListener('click', async (e) => {
+    const btn = e.target.closest && e.target.closest('button[data-act]')
+    if (!btn) return
+    const id = btn.dataset.id
+    const item = (state.tasks?.crons || []).find(c => c.id === id)
+    if (!item) return
+    const act = btn.dataset.act
+    if (act === 'cron-edit') openCronModal(item)
+    else if (act === 'cron-history') openCronArchive(item)
+    else if (act === 'cron-toggle') {
+      try {
+        await api(`/api/v1/crons/${encodeURIComponent(id)}`, { method: 'PUT', body: { enabled: !item.enabled } })
+        flash(item.enabled ? '已停用' : '已启用')
+        loadTasks()
+      } catch (err) { flash(`操作失败：${err.message}`) }
+    } else if (act === 'cron-delete') {
+      if (!confirm(`删除定时任务「${item.summary || item.id}」？`)) return
+      try {
+        await api(`/api/v1/crons/${encodeURIComponent(id)}`, { method: 'DELETE' })
+        flash('已删除')
+        loadTasks()
+      } catch (err) { flash(`删除失败：${err.message}`) }
+    }
+  })
+
+  // ── 日程编辑弹窗 ──
+  function openScheduleModal(item) {
+    state.editScheduleId = item ? item.id : ''
+    el.scheduleModalTitle.textContent = item ? '编辑日程' : '新日程'
+    el.scheduleTitleInput.value = item?.title || ''
+    el.scheduleStartInput.value = item ? toLocalInputValue(item.startAt) : ''
+    el.scheduleRemindInput.value = item?.remindBeforeMinutes ?? 0
+    el.scheduleNotesInput.value = item?.notes || ''
+    el.schedulePriorityInput.value = item?.priority || 'normal'
+    el.scheduleDeleteBtn.classList.toggle('hidden', !item)
+    el.scheduleModal.classList.remove('hidden')
+  }
+  function closeScheduleModal() {
+    el.scheduleModal.classList.add('hidden')
+    state.editScheduleId = ''
+  }
+
+  el.addScheduleBtn.addEventListener('click', () => openScheduleModal(null))
+  el.scheduleModalClose.addEventListener('click', closeScheduleModal)
+  el.scheduleSaveBtn.addEventListener('click', async () => {
+    const title = el.scheduleTitleInput.value.trim()
+    const startAt = el.scheduleStartInput.value
+    if (!title) return flash('标题不能为空')
+    if (!startAt) return flash('请选择时间')
+    const body = {
+      title,
+      startAt: startAt.replace('T', ' '),
+      remindBeforeMinutes: Number(el.scheduleRemindInput.value) || 0,
+      notes: el.scheduleNotesInput.value.trim(),
+      priority: el.schedulePriorityInput.value,
+    }
+    try {
+      if (state.editScheduleId) {
+        await api(`/api/v1/schedules/${encodeURIComponent(state.editScheduleId)}`, { method: 'PUT', body })
+      } else {
+        await api('/api/v1/schedules', { method: 'POST', body })
+      }
+      closeScheduleModal()
+      flash('已保存')
+      loadTasks()
+    } catch (err) { flash(`保存失败：${err.message}`) }
+  })
+  el.scheduleDeleteBtn.addEventListener('click', async () => {
+    const id = state.editScheduleId
+    if (!id) return
+    if (!confirm('删除这条日程？')) return
+    try {
+      await api(`/api/v1/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      closeScheduleModal()
+      flash('已删除')
+      loadTasks()
+    } catch (err) { flash(`删除失败：${err.message}`) }
+  })
+
+  // ── 定时任务编辑弹窗 ──
+  function cronRuleOf(schedule) {
+    const s = schedule || {}
+    if (s.dailyRandom === 'sleep-start') return 'randomSleep'
+    if (s.dailyRandom === 'wake') return 'randomWake'
+    if (s.at !== undefined) return 'once'
+    if (s.idleHours !== undefined) return 'idle'
+    if (s.hour === undefined) return 'hourly'
+    if (s.dayOfWeek !== undefined) return 'weekly'
+    return 'daily'
+  }
+
+  function updateCronRuleFields() {
+    const rule = el.cronRuleType.value
+    el.cronRuleWeekly.classList.toggle('hidden', rule !== 'weekly')
+    el.cronRuleHM.classList.toggle('hidden', !(rule === 'daily' || rule === 'weekly'))
+    el.cronRuleMinuteOnly.classList.toggle('hidden', rule !== 'hourly')
+    el.cronRuleOnce.classList.toggle('hidden', rule !== 'once')
+    el.cronRuleIdle.classList.toggle('hidden', rule !== 'idle')
+  }
+  el.cronRuleType.addEventListener('change', updateCronRuleFields)
+
+  function openCronModal(item) {
+    state.editCronId = item ? item.id : ''
+    el.cronModalTitle.textContent = item ? '编辑定时任务' : '新定时任务'
+    el.cronIdInput.value = item?.id || ''
+    el.cronIdInput.disabled = !!item
+    el.cronSummaryInput.value = item?.summary || ''
+    el.cronPromptInput.value = item?.prompt || ''
+    el.cronEnabledInput.checked = item ? item.enabled !== false : true
+    const s = item?.schedule || {}
+    el.cronRuleType.value = item ? cronRuleOf(s) : 'daily'
+    el.cronDowInput.value = s.dayOfWeek !== undefined ? String(s.dayOfWeek) : '1'
+    el.cronHourInput.value = s.hour !== undefined ? String(s.hour) : '9'
+    el.cronMinuteInput.value = s.minute !== undefined ? String(s.minute) : '0'
+    el.cronMinuteOnlyInput.value = s.minute !== undefined ? String(s.minute) : '0'
+    el.cronOnceInput.value = s.at !== undefined ? toLocalInputValue(new Date(s.at)) : ''
+    el.cronIdleHoursInput.value = s.idleHours !== undefined ? String(s.idleHours) : '1.5'
+    el.cronRefireInput.value = s.refireHours !== undefined ? String(s.refireHours) : ''
+    el.cronDeleteBtn.classList.toggle('hidden', !item)
+    updateCronRuleFields()
+    el.cronModal.classList.remove('hidden')
+  }
+  function closeCronModal() {
+    el.cronModal.classList.add('hidden')
+    state.editCronId = ''
+  }
+
+  el.addCronBtn.addEventListener('click', () => openCronModal(null))
+  el.cronModalClose.addEventListener('click', closeCronModal)
+  el.cronSaveBtn.addEventListener('click', async () => {
+    const rule = el.cronRuleType.value
+    const editing = state.editCronId
+    const old = (state.tasks?.crons || []).find(c => c.id === editing)
+    let schedule = {}
+    if (rule === 'daily') {
+      schedule = { hour: Number(el.cronHourInput.value), minute: Number(el.cronMinuteInput.value) }
+    } else if (rule === 'weekly') {
+      schedule = { dayOfWeek: Number(el.cronDowInput.value), hour: Number(el.cronHourInput.value), minute: Number(el.cronMinuteInput.value) }
+    } else if (rule === 'hourly') {
+      schedule = { minute: Number(el.cronMinuteOnlyInput.value) }
+    } else if (rule === 'once') {
+      if (!el.cronOnceInput.value) return flash('请选择触发时间')
+      schedule = { at: el.cronOnceInput.value.replace('T', ' ') }
+    } else if (rule === 'idle') {
+      schedule = { idleHours: Number(el.cronIdleHoursInput.value) }
+      if (el.cronRefireInput.value) schedule.refireHours = Number(el.cronRefireInput.value)
+    } else if (rule === 'randomSleep') {
+      schedule = { dailyRandom: 'sleep-start' }
+    } else if (rule === 'randomWake') {
+      schedule = { dailyRandom: 'wake' }
+    }
+    // 保留原有安静时段（如果有）
+    if (old?.schedule?.quietHours && rule !== 'randomSleep' && rule !== 'randomWake' && rule !== 'once') {
+      schedule.quietHours = old.schedule.quietHours
+    }
+    const body = {
+      summary: el.cronSummaryInput.value.trim(),
+      prompt: el.cronPromptInput.value.trim(),
+      enabled: el.cronEnabledInput.checked,
+      schedule,
+    }
+    if (!body.prompt) return flash('任务指令不能为空')
+    try {
+      if (editing) {
+        await api(`/api/v1/crons/${encodeURIComponent(editing)}`, { method: 'PUT', body })
+      } else {
+        body.id = el.cronIdInput.value.trim()
+        await api('/api/v1/crons', { method: 'POST', body })
+      }
+      closeCronModal()
+      flash('已保存')
+      loadTasks()
+    } catch (err) { flash(`保存失败：${err.message}`) }
+  })
+  el.cronDeleteBtn.addEventListener('click', async () => {
+    const id = state.editCronId
+    if (!id) return
+    if (!confirm(`删除定时任务「${id}」？`)) return
+    try {
+      await api(`/api/v1/crons/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      closeCronModal()
+      flash('已删除')
+      loadTasks()
+    } catch (err) { flash(`删除失败：${err.message}`) }
+  })
+
+  // ── 定时任务记录 ──
+  function openCronArchive(item) {
+    state.archiveCronId = item.id
+    el.cronArchiveTitle.textContent = `记录 · ${item.summary || item.id}`
+    el.cronArchiveList.textContent = '加载中…'
+    el.cronArchiveModal.classList.remove('hidden')
+    api(`/api/v1/crons/${encodeURIComponent(item.id)}/archive?limit=20`).then(data => {
+      el.cronArchiveList.textContent = ''
+      const records = data.records || []
+      if (!records.length) {
+        const empty = document.createElement('div')
+        empty.className = 'task-empty'
+        empty.textContent = '还没有执行记录'
+        el.cronArchiveList.appendChild(empty)
+        return
+      }
+      for (const r of records) {
+        const box = document.createElement('div')
+        box.className = 'archive-item'
+        const time = document.createElement('div')
+        time.className = 'archive-time'
+        time.textContent = `${formatTaskTime(r.at)}${r.isError ? ' · 失败' : ''}${r.silent ? ' · 静默' : ''}`
+        const text = document.createElement('div')
+        text.className = 'archive-text'
+        text.textContent = r.response || (r.silent ? '（静默，无提醒）' : '（无输出）')
+        box.append(time, text)
+        if (r.request) {
+          const det = document.createElement('details')
+          det.className = 'archive-request'
+          const sm = document.createElement('summary')
+          sm.textContent = '任务请求'
+          const pre = document.createElement('div')
+          pre.className = 'archive-pre'
+          pre.textContent = r.request
+          det.append(sm, pre)
+          box.appendChild(det)
+        }
+        el.cronArchiveList.appendChild(box)
+      }
+    }).catch(err => {
+      el.cronArchiveList.textContent = `加载失败：${err.message}`
+    })
+  }
+  el.cronArchiveClose.addEventListener('click', () => el.cronArchiveModal.classList.add('hidden'))
+  el.taskRefreshBtn.addEventListener('click', () => loadTasks())
+
   // ── tabs ────────────────────────────────────────────────────────────────
 
   function showTab(name) {
@@ -2296,6 +2789,7 @@
     renderMinimizedShelf()
     if (name === 'tools') loadTools()
     if (name === 'usage') loadUsage()
+    if (name === 'tasks') loadTasks()
     if (name === 'settings') loadSettings()
     syncChatVisible()
   }
@@ -2748,11 +3242,11 @@
     const div = document.createElement('div')
     div.className = 'msg ' + (item.role === 'user' ? 'user' : item.role === 'system' ? 'system' : 'bot')
 
-    // 固定时间的定时任务：在气泡里加一个小标签；空闲主动消息没有 tag
+    // 固定时间的定时任务：在气泡里加「⏰ 定时任务 · 简要描述」小标签；空闲主动消息没有 tag
     if (item.role === 'bot' && item.tag === 'cron') {
       const tag = document.createElement('span')
       tag.className = 'msg-tag'
-      tag.textContent = '⏰ 定时任务'
+      tag.textContent = item.cronSummary ? `⏰ 定时任务 · ${item.cronSummary}` : '⏰ 定时任务'
       div.appendChild(tag)
     }
 

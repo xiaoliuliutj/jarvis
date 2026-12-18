@@ -111,6 +111,9 @@ function mapRow(r) {
       role: 'bot',
       text: r.text,
       tag: r.cronTag ? 'cron' : '',
+      // 定时任务气泡上的简要任务描述（旧记录没有就是空）
+      cronSummary: r.cronSummary || '',
+      cronTaskId: r.cronTaskId || '',
       ts: r.timestamp || '',
     }
   }

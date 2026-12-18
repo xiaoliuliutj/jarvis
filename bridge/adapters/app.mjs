@@ -34,7 +34,9 @@ import { ROOT } from '../../core/paths.mjs'
 import { readState, evaluateState } from '../../core/state.mjs'
 import { logInfo, logWarn, logError } from '../../core/logger.mjs'
 import { getPrincipal } from '../../core/principals.mjs'
-import { getCurrentSession, appendMessage, touchSession, listSessions, readPersona, writePersona } from '../../core/user-store.mjs'
+import { getCurrentSession, appendMessage, touchSession, listSessions, readPersona, writePersona, readCrons, writeCrons, readCronArchive, readCronLast } from '../../core/user-store.mjs'
+import { readSchedules, addSchedule, updateSchedule, deleteSchedule } from '../../core/schedule-store.mjs'
+import { cronSummaryOf, formatCronSchedule, isInternalCronTask } from '../../core/cron-info.mjs'
 import { PERSONA_PRESETS } from '../../core/persona-presets.mjs'
 import * as appStore from '../../core/app-store.mjs'
 import * as authStore from '../../core/auth-store.mjs'
@@ -1074,6 +1076,207 @@ function buildServer() {
     res.json(result)
   }))
 
+  // ── 任务栏：日程 + 定时任务（查看 / 手动增删改）───────────────────────────
+
+  function normalizeCronScheduleInput(input) {
+    const s = input && typeof input === 'object' ? input : {}
+    const quietHours = (() => {
+      const q = s.quietHours
+      if (!q || typeof q !== 'object') return undefined
+      const start = Number(q.start)
+      const end = Number(q.end)
+      if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined
+      if (start < 0 || start > 23 || end < 0 || end > 23) return undefined
+      return { start, end }
+    })()
+
+    if (s.dailyRandom === 'sleep-start' || s.dailyRandom === 'wake') {
+      return { dailyRandom: s.dailyRandom }
+    }
+    if (s.at !== undefined && s.at !== null && s.at !== '') {
+      const ms = typeof s.at === 'number' ? s.at : new Date(String(s.at).trim().replace(' ', 'T')).getTime()
+      if (!Number.isFinite(ms)) throw new Error('一次性时间格式不对（用 YYYY-MM-DD HH:mm）')
+      return quietHours ? { at: ms, quietHours } : { at: ms }
+    }
+    if (s.idleHours !== undefined && s.idleHours !== null && s.idleHours !== '') {
+      const idle = Number(s.idleHours)
+      if (!Number.isFinite(idle) || idle < 0.5) throw new Error('空闲小时数至少 0.5')
+      const out = { idleHours: idle }
+      if (s.refireHours !== undefined && s.refireHours !== null && s.refireHours !== '') {
+        const refire = Number(s.refireHours)
+        if (!Number.isFinite(refire) || refire < 1) throw new Error('再次触发间隔至少 1 小时')
+        out.refireHours = refire
+      }
+      if (quietHours) out.quietHours = quietHours
+      return out
+    }
+    const hourRaw = s.hour
+    const minuteRaw = s.minute
+    const minute = Number(minuteRaw)
+    if (minuteRaw === undefined || minuteRaw === '' || !Number.isInteger(minute) || minute < 0 || minute > 59) {
+      throw new Error('分钟需为 0-59')
+    }
+    const out = { minute }
+    if (hourRaw !== undefined && hourRaw !== '') {
+      const hour = Number(hourRaw)
+      if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error('小时需为 0-23')
+      out.hour = hour
+    }
+    if (s.dayOfWeek !== undefined && s.dayOfWeek !== null && s.dayOfWeek !== '') {
+      if (out.hour === undefined) throw new Error('每周任务需要指定小时')
+      const dow = Number(s.dayOfWeek)
+      if (!Number.isInteger(dow) || dow < 0 || dow > 6) throw new Error('星期需为 0-6')
+      out.dayOfWeek = dow
+    }
+    if (quietHours) out.quietHours = quietHours
+    return out
+  }
+
+  function cronView(c, last) {
+    return {
+      id: c.id,
+      enabled: c.enabled !== false,
+      summary: cronSummaryOf(c),
+      scheduleText: formatCronSchedule(c.schedule),
+      schedule: c.schedule || {},
+      prompt: c.prompt || '',
+      last: last || null,
+    }
+  }
+
+  app.get('/api/v1/tasks', auth, (req, res) => {
+    try {
+      const { principal } = appPrincipalFor(req)
+      const schedules = readSchedules(principal.id)
+      const lastMap = readCronLast(principal.id)
+      const crons = readCrons(principal.id)
+        .filter(c => !isInternalCronTask(c))
+        .map(c => cronView(c, lastMap[c.id] || null))
+      res.json({ ok: true, now: new Date().toISOString(), schedules, crons })
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message })
+    }
+  })
+
+  app.post('/api/v1/schedules', auth, (req, res) => {
+    try {
+      const { principal } = appPrincipalFor(req)
+      const b = req.body || {}
+      const item = addSchedule(principal.id, {
+        title: b.title,
+        startAt: b.startAt,
+        remindBeforeMinutes: b.remindBeforeMinutes,
+        notes: b.notes,
+        priority: b.priority,
+        source: 'app',
+      })
+      res.json({ ok: true, schedule: item })
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message })
+    }
+  })
+
+  app.put('/api/v1/schedules/:id', auth, (req, res) => {
+    try {
+      const { principal } = appPrincipalFor(req)
+      const b = req.body || {}
+      const updates = {}
+      for (const k of ['title', 'startAt', 'remindBeforeMinutes', 'notes', 'priority', 'status', 'outcome']) {
+        if (b[k] !== undefined) updates[k] = b[k]
+      }
+      const item = updateSchedule(principal.id, req.params.id, updates)
+      res.json({ ok: true, schedule: item })
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message })
+    }
+  })
+
+  app.delete('/api/v1/schedules/:id', auth, (req, res) => {
+    try {
+      const { principal } = appPrincipalFor(req)
+      deleteSchedule(principal.id, req.params.id)
+      res.json({ ok: true })
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message })
+    }
+  })
+
+  app.post('/api/v1/crons', auth, (req, res) => {
+    try {
+      const { principal } = appPrincipalFor(req)
+      const b = req.body || {}
+      const id = String(b.id || '').trim()
+      if (!/^[A-Za-z][A-Za-z0-9_-]{1,40}$/.test(id)) throw new Error('任务 id 需以字母开头，只能字母/数字/_/-（2-41 位）')
+      const prompt = String(b.prompt || '').trim()
+      if (!prompt) throw new Error('任务指令（prompt）不能为空')
+      const schedule = normalizeCronScheduleInput(b.schedule)
+      const crons = readCrons(principal.id)
+      if (crons.some(c => c.id === id)) throw new Error(`已有 id 为 "${id}" 的任务`)
+      const task = {
+        id,
+        enabled: b.enabled !== false,
+        schedule,
+        prompt,
+        ...(b.summary ? { summary: String(b.summary).trim().slice(0, 60) } : {}),
+        createdAt: new Date().toISOString(),
+      }
+      crons.push(task)
+      writeCrons(principal.id, crons)
+      res.json({ ok: true, cron: cronView(task, null) })
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message })
+    }
+  })
+
+  app.put('/api/v1/crons/:id', auth, (req, res) => {
+    try {
+      const { principal } = appPrincipalFor(req)
+      const b = req.body || {}
+      const crons = readCrons(principal.id)
+      const task = crons.find(c => c.id === req.params.id)
+      if (!task) throw new Error('找不到这个定时任务')
+      if (isInternalCronTask(task)) throw new Error('系统内部任务不能在这里修改')
+      if (b.enabled !== undefined) task.enabled = !!b.enabled
+      if (b.prompt !== undefined) {
+        const p = String(b.prompt || '').trim()
+        if (!p) throw new Error('任务指令（prompt）不能为空')
+        task.prompt = p
+      }
+      if (b.summary !== undefined) task.summary = String(b.summary || '').trim().slice(0, 60)
+      if (b.schedule !== undefined) task.schedule = normalizeCronScheduleInput(b.schedule)
+      task.updatedAt = new Date().toISOString()
+      writeCrons(principal.id, crons)
+      const lastMap = readCronLast(principal.id)
+      res.json({ ok: true, cron: cronView(task, lastMap[task.id] || null) })
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message })
+    }
+  })
+
+  app.delete('/api/v1/crons/:id', auth, (req, res) => {
+    try {
+      const { principal } = appPrincipalFor(req)
+      const crons = readCrons(principal.id)
+      const task = crons.find(c => c.id === req.params.id)
+      if (task && isInternalCronTask(task)) throw new Error('系统内部任务不能在这里删除')
+      writeCrons(principal.id, crons.filter(c => c.id !== req.params.id))
+      res.json({ ok: true })
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message })
+    }
+  })
+
+  app.get('/api/v1/crons/:id/archive', auth, (req, res) => {
+    try {
+      const { principal } = appPrincipalFor(req)
+      const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20))
+      const records = readCronArchive(principal.id, { taskId: req.params.id, limit })
+      res.json({ ok: true, records })
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message })
+    }
+  })
+
   app.post('/api/v1/upload', auth, express.raw({ type: () => true, limit: '60mb' }), (req, res) => {
     const { deviceId, principal } = appPrincipalFor(req)
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
@@ -1630,6 +1833,7 @@ export async function send(externalUserId, text, opts = {}) {
     accountId: opts.accountId || 'default',
     principalId,
     tag: opts.tag || '',
+    cronSummary: opts.cronSummary || '',
     timestamp: new Date().toISOString(),
   }, principalId)
 }

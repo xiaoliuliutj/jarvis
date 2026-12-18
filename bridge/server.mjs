@@ -28,6 +28,7 @@ import { Scheduler } from '../core/scheduler.mjs'
 import { startCronManager } from '../core/cron.mjs'
 import { syncAllScheduleReminders, buildScheduleReminderPrompt, markScheduleReminderSent, findSchedule, SCHEDULE_TASK_KIND } from '../core/schedule.mjs'
 import { formatScheduleReminder } from '../core/schedule-store.mjs'
+import { cronSummaryOf } from '../core/cron-info.mjs'
 import { recordAndroidLocation } from '../core/user-context.mjs'
 import { orderDeliveryAccounts } from '../core/delivery.mjs'
 import { listDevices, isToolEnabled, readSettings as readAppSettings } from '../core/app-store.mjs'
@@ -225,6 +226,7 @@ async function sendToPrincipal(principal, text, opts = {}) {
         accountId: 'default',
         principalId: principal.id,
         tag: opts.tag || '',
+        cronSummary: opts.cronSummary || '',
       })
       return { sourceType: 'app', accountId: 'default', externalUserId: appDevice.deviceId }
     } catch (err) {
@@ -241,6 +243,7 @@ async function sendToPrincipal(principal, text, opts = {}) {
         accountId: appAccount.accountId,
         principalId: principal.id,
         tag: opts.tag || '',
+        cronSummary: opts.cronSummary || '',
       })
       return appAccount
     } catch (err) {
@@ -451,6 +454,7 @@ const cron = startCronManager({
     const prompt = isScheduleReminder
       ? (buildScheduleReminderPrompt(principal.id, task.scheduleId) || task.prompt)
       : task.prompt
+    const summary = isScheduleReminder ? '日程提醒' : cronSummaryOf(task)
     return runTurn({
       principalId: principal.id,
       prompt,
@@ -458,6 +462,8 @@ const cron = startCronManager({
       taskLabel: isScheduleReminder ? '日程提醒' : (task.id || '定时任务'),
       // 固定时间的任务打「定时任务」标；空闲主动消息、日程提醒不打标
       cronTag: !task.schedule?.idleHours && !isScheduleReminder,
+      // 给气泡标签 + 完整留档用：任务 id / 一句话简介 / 原始任务请求
+      cronMeta: { taskId: task.id || '', summary, request: task.prompt || prompt },
       emit: (event) => broadcast({
         ...event,
         sourceType: getPrimaryAccount(principal)?.sourceType,
@@ -484,8 +490,11 @@ const cron = startCronManager({
       return
     }
     // App 在线时优先发到 App，否则回退到微信等主账号
+    const showCronTag = !(task.schedule?.idleHours || isScheduleReminder)
     const account = await sendToPrincipal(principal, replyText, {
-      tag: task.schedule?.idleHours || isScheduleReminder ? '' : 'cron',
+      tag: showCronTag ? 'cron' : '',
+      // App 气泡上的「定时任务 · <简要描述>」用
+      cronSummary: showCronTag ? cronSummaryOf(task) : '',
     })
     if (!account) {
       logWarn('cron.no-account', '', { principalId: principal.id, taskId: task.id })

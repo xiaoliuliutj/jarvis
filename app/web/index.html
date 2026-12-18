@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123b2f" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.png" />
-  <link rel="stylesheet" href="/style.css?v=102" />
+  <link rel="stylesheet" href="/style.css?v=103" />
   <title>Jarvis</title>
 </head>
 <body>
@@ -136,6 +136,25 @@
         <div id="usageMessages" class="usage-message-list hidden"></div>
       </section>
 
+      <section id="view-tasks" class="view hidden">
+        <div class="page-head">
+          <h2>任务</h2>
+          <button id="taskRefreshBtn" class="ghost-btn compact" type="button">刷新</button>
+        </div>
+
+        <div class="section-head">
+          <h3>日程</h3>
+          <button id="addScheduleBtn" class="ghost-btn compact" type="button">＋ 日程</button>
+        </div>
+        <div id="scheduleList" class="task-list"></div>
+
+        <div class="section-head">
+          <h3>定时任务</h3>
+          <button id="addCronBtn" class="ghost-btn compact" type="button">＋ 定时任务</button>
+        </div>
+        <div id="cronList" class="task-list"></div>
+      </section>
+
       <section id="view-settings" class="view hidden">
         <div class="page-head">
           <h2>设置</h2>
@@ -263,6 +282,7 @@
       <button class="nav-btn active" data-tab="chat"><span>会话</span><span id="chatUnread" class="nav-badge hidden"></span></button>
       <button class="nav-btn" data-tab="tools"><span>工具</span></button>
       <button class="nav-btn" data-tab="usage"><span>用量</span></button>
+      <button class="nav-btn" data-tab="tasks"><span>任务</span></button>
       <button class="nav-btn" data-tab="settings"><span>设置</span></button>
     </nav>
   </div>
@@ -304,6 +324,112 @@
       <textarea id="imageFeedbackNote" class="feedback-note" rows="2" placeholder="再补一句（可选），比如“眼睛画得好”“背景太乱”"></textarea>
       <button id="imageFeedbackSave" class="primary-btn">保存反馈</button>
       <button id="imageFeedbackSkip" class="sheet-cancel">不写原因，直接记录</button>
+    </div>
+  </div>
+
+  <div id="scheduleModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="scheduleModalTitle">新日程</h2>
+        <button id="scheduleModalClose" class="icon-close" aria-label="关闭">×</button>
+      </div>
+      <label>标题
+        <input id="scheduleTitleInput" type="text" maxlength="80" placeholder="例如：体检 / 和小王吃饭" />
+      </label>
+      <label>时间
+        <input id="scheduleStartInput" type="datetime-local" />
+      </label>
+      <label>提前提醒（分钟，0 = 准时）
+        <input id="scheduleRemindInput" type="number" min="0" max="10080" step="1" placeholder="0" />
+      </label>
+      <label>备注（可选）
+        <textarea id="scheduleNotesInput" class="persona-textarea" rows="3" placeholder="地址、要带的东西…"></textarea>
+      </label>
+      <label>优先级
+        <select id="schedulePriorityInput">
+          <option value="normal">普通</option>
+          <option value="high">高</option>
+          <option value="low">低</option>
+        </select>
+      </label>
+      <div class="task-modal-actions">
+        <button id="scheduleDeleteBtn" class="ghost-btn danger-btn hidden" type="button">删除</button>
+        <button id="scheduleSaveBtn" class="primary-btn" type="button">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="cronModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="cronModalTitle">新定时任务</h2>
+        <button id="cronModalClose" class="icon-close" aria-label="关闭">×</button>
+      </div>
+      <label>任务 ID（字母开头；创建后不可改）
+        <input id="cronIdInput" type="text" maxlength="41" placeholder="如 my-reminder" />
+      </label>
+      <label>简要描述（列表和消息标签里显示）
+        <input id="cronSummaryInput" type="text" maxlength="60" placeholder="如 每日喝水提醒" />
+      </label>
+      <label>时间规则
+        <select id="cronRuleType">
+          <option value="daily">每天</option>
+          <option value="weekly">每周</option>
+          <option value="hourly">每小时（固定分钟）</option>
+          <option value="once">一次性</option>
+          <option value="idle">空闲触发</option>
+          <option value="randomSleep">每天随机（入睡）</option>
+          <option value="randomWake">每天随机（起床）</option>
+        </select>
+      </label>
+      <div class="task-rule-row" id="cronRuleWeekly">
+        <label>星期
+          <select id="cronDowInput">
+            <option value="1">周一</option>
+            <option value="2">周二</option>
+            <option value="3">周三</option>
+            <option value="4">周四</option>
+            <option value="5">周五</option>
+            <option value="6">周六</option>
+            <option value="0">周日</option>
+          </select>
+        </label>
+      </div>
+      <div class="task-rule-row" id="cronRuleHM">
+        <label>小时（0-23）<input id="cronHourInput" type="number" min="0" max="23" step="1" /></label>
+        <label>分钟（0-59）<input id="cronMinuteInput" type="number" min="0" max="59" step="1" /></label>
+      </div>
+      <div class="task-rule-row" id="cronRuleMinuteOnly">
+        <label>每小时的第几分钟（0-59）<input id="cronMinuteOnlyInput" type="number" min="0" max="59" step="1" /></label>
+      </div>
+      <div class="task-rule-row" id="cronRuleOnce">
+        <label>触发时间<input id="cronOnceInput" type="datetime-local" /></label>
+      </div>
+      <div class="task-rule-row" id="cronRuleIdle">
+        <label>空闲多少小时后触发<input id="cronIdleHoursInput" type="number" min="0.5" step="0.5" /></label>
+        <label>再次触发的间隔（小时，可选）<input id="cronRefireInput" type="number" min="1" step="1" /></label>
+      </div>
+      <label>任务指令（prompt，写给模型执行）
+        <textarea id="cronPromptInput" class="persona-textarea" rows="6" placeholder="定时触发时让 Jarvis 做什么…"></textarea>
+      </label>
+      <label class="check-row">
+        <input id="cronEnabledInput" type="checkbox" checked />
+        <span>启用</span>
+      </label>
+      <div class="task-modal-actions">
+        <button id="cronDeleteBtn" class="ghost-btn danger-btn hidden" type="button">删除</button>
+        <button id="cronSaveBtn" class="primary-btn" type="button">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="cronArchiveModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="cronArchiveTitle">任务记录</h2>
+        <button id="cronArchiveClose" class="icon-close" aria-label="关闭">×</button>
+      </div>
+      <div id="cronArchiveList" class="archive-list"></div>
     </div>
   </div>
 
@@ -474,6 +600,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=112"></script>
+  <script src="/app.js?v=113"></script>
 </body>
 </html>

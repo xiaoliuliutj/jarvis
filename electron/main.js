@@ -157,6 +157,7 @@ async function initCore() {
     principals: await imp('core/principals.mjs'),
     conversation: await imp('core/conversation.mjs'),
     cron: await imp('core/cron.mjs'),
+    cronInfo: await imp('core/cron-info.mjs'),
     schedule: await imp('core/schedule.mjs'),
   }
 }
@@ -244,11 +245,14 @@ function startMainCron() {
         }
         return Promise.resolve({ text: '', isError: false, sessionId: null })
       }
+      const summary = core.cronInfo.cronSummaryOf(task)
       return withMainTurn(() => core.conversation.runTurn({
         principalId: principal.id,
         prompt: task.prompt,
         source: 'cron',
         taskLabel: task.id || '定时任务',
+        cronTag: !task.schedule?.idleHours,
+        cronMeta: { taskId: task.id || '', summary, request: task.prompt },
         emit: (event) => win?.webContents.send('cron-event', event),
       }))
     },

@@ -42,11 +42,6 @@ import { sanitizeOutgoingText } from './text-filter.mjs'
 
 const locks = new Map()
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 200000
-// 定时任务不建可见会话：结果写进当前聊天会话，用户只看到一个会话。
-// 但 cron 的 system prompt 快照用 __cron__ 作为内部 key（不写 session 索引）。
-// 每次 cron 用全新 Agent 会话，不积累历史；只复用稳定的 system+tools 前缀。
-const CRON_SNAPSHOT_ID = '__cron__'
-const CRON_PROMPT_TTL_MS = 24 * 60 * 60 * 1000
 
 function resolveContextWindowTokens(lastContext, agentEnv) {
   const fromSession = Number(lastContext?.maxTokens) || Number(lastContext?.rawMaxTokens) || 0
@@ -148,7 +143,7 @@ function resolveChatModel({ principalId, principal }) {
  * @param {(event: object) => void} opts.emit
  * @returns {Promise<{text, cost, turns, isError, sessionId}>}
  */
-export async function runTurn({ principalId, prompt, displayText = null, userAttachments = [], sessionId = null, forceNew = false, source = 'chat', taskLabel = null, cronTag = false, emit = () => {}, roleOverride = null }) {
+export async function runTurn({ principalId, prompt, displayText = null, userAttachments = [], sessionId = null, forceNew = false, source = 'chat', taskLabel = null, cronTag = false, cronMeta = null, emit = () => {}, roleOverride = null }) {
   const principal = buildEffectivePrincipal(principalId, roleOverride)
 
   return withPrincipalLock(principalId, async () => {
@@ -162,16 +157,14 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
     const workspace = store.workspaceDir(principalId)
     const isCron = source === 'cron'
     const current = store.getCurrentSession(principalId)
-    // 定时任务的结果写进当前聊天会话，用户只看到一个会话；
-    // 每次 cron 用全新 Agent 会话（不积累历史），只复用固定的 system+tools 前缀。
+    // 定时任务和普通聊天共用同一个显示会话和 Agent 会话：cron 回合 resume 聊天的
+    // agentSessionId，直接带着最近的聊天历史；system prompt / 工具也和聊天一致，缓存能命中。
     const displaySessionId = isCron
       ? (sessionId || current?.sessionId || null)
       : (forceNew ? null : (sessionId || current?.sessionId || null))
     const resumeId = displaySessionId
     const sessionRecord = displaySessionId ? store.getSession(principalId, displaySessionId) : null
-    let agentSessionId = isCron
-      ? null
-      : (forceNew ? null : (sessionRecord?.agentSessionId || displaySessionId || null))
+    let agentSessionId = forceNew ? null : (sessionRecord?.agentSessionId || displaySessionId || null)
     // 手动压缩（App 按钮）已完成：本回合换新 Agent 会话，并注入最近对话交接。
     const pendingHandoff = !isCron && sessionRecord
       && typeof sessionRecord.pendingHandoff === 'string'
@@ -202,34 +195,26 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       : null
     const contextWindowTokens = resolveContextWindowTokens(lastContext, agentEnv)
 
-    // 工具按场景裁剪：主维护会话 full，普通用户 chat，定时任务 cron。
-    const toolProfile = isCron
-      ? 'cron'
-      : ((principal.role === 'maintainer' || principal.role === 'owner') ? 'full' : 'chat')
+    // 工具按角色裁剪：owner/maintainer 用 full，其他用户用 chat。
+    // 定时任务沿用和聊天同一套 profile —— system prompt 和工具要跟聊天完全一致，缓存才能命中。
+    const toolProfile = (principal.role === 'maintainer' || principal.role === 'owner') ? 'full' : 'chat'
     const toolSettings = getToolProfileSettings(toolProfile)
     const buildServers = () => buildMcpServers(principal, { profile: toolProfile })
 
     // 长期记忆快照：会话内冻结，只有换挡（agentSessionId 变化）或压缩时重建。
     // 记忆写入仍然实时落库，只是不再每轮改写 system prompt。
-    // cron 的快照用内部 key，不存在可见会话；聊天用显示会话 ID。
-    const snapshotReadId = isCron ? CRON_SNAPSHOT_ID : displaySessionId
-    const promptSnapshot = snapshotReadId
-      ? store.readPromptSnapshot(principalId, snapshotReadId)
+    // 定时任务和聊天共用同一份快照（同一会话）。
+    const promptSnapshot = displaySessionId
+      ? store.readPromptSnapshot(principalId, displaySessionId)
       : null
-    const snapshotAgeMs = promptSnapshot?.builtAt
-      ? Date.now() - Date.parse(promptSnapshot.builtAt)
-      : Infinity
     const snapshotMatchesAgent = !!(
       promptSnapshot
       && (!promptSnapshot.agentSessionId
         || !agentSessionId
         || promptSnapshot.agentSessionId === agentSessionId)
     )
-    // cron 每次都是新 Agent 会话、没有历史；快照只按 TTL 刷新，让 system/tools 保持稳定。
-    // 聊天会话按换挡（agentSessionId 变化）/压缩刷新。
-    const useSnapshot = isCron
-      ? !!(promptSnapshot && snapshotAgeMs < CRON_PROMPT_TTL_MS)
-      : snapshotMatchesAgent
+    // 按换挡（agentSessionId 变化）/压缩刷新
+    const useSnapshot = snapshotMatchesAgent
     let memory = useSnapshot
       ? promptSnapshot.memoryText
       : store.formatMemory(principalId, {
@@ -501,19 +486,16 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       isMain,
       makeCurrent: !isCron,
     })
-    // cron 的 Agent 会话是一次性的，不能覆盖聊天会话的 agentSessionId。
-    if (!isCron) {
-      store.setSessionAgentId(principalId, finalSessionId, finalAgentSessionId)
-      // 手动压缩的交接已经进入新 Agent 会话，清掉暂存，避免下回合重复换挡。
-      if (pendingHandoff !== null) {
-        store.clearSessionPendingHandoff(principalId, finalSessionId)
-      }
+    // cron 和聊天共用 Agent 会话：每次回合结束都回写 agentSessionId（cron 也可能新建/换会话）。
+    store.setSessionAgentId(principalId, finalSessionId, finalAgentSessionId)
+    // 手动压缩的交接已经进入新 Agent 会话，清掉暂存，避免下回合重复换挡。
+    if (pendingHandoff !== null) {
+      store.clearSessionPendingHandoff(principalId, finalSessionId)
     }
     if (memorySnapshotDirty) {
-      const snapshotWriteId = isCron ? CRON_SNAPSHOT_ID : finalSessionId
-      store.writePromptSnapshot(principalId, snapshotWriteId, {
+      store.writePromptSnapshot(principalId, finalSessionId, {
         memoryText: memory,
-        agentSessionId: isCron ? null : finalAgentSessionId,
+        agentSessionId: finalAgentSessionId,
       })
     }
     // 补写还没落盘的记录（新会话 sessionId 来得太晚 / cron 等场景）
@@ -533,6 +515,11 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
         source,
         // 固定时间的定时任务打标，空闲主动消息不打标
         cronTag: source === 'cron' && !!cronTag,
+        // 定时任务的简要任务描述 / 任务 id（App 气泡标签、任务列表用）
+        ...(source === 'cron' ? {
+          cronSummary: cronMeta?.summary || '',
+          cronTaskId: cronMeta?.taskId || '',
+        } : {}),
         isError: !!result.isError,
         timestamp: new Date().toISOString(),
       })
@@ -547,11 +534,35 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
         })
       } catch {}
     }
-    // 每次 cron 运行都写一条 workspace/cron-history.md，静默/失败也留痕。
+    // 每次 cron 运行：workspace/cron-history.md 留痕 + cron-archive.jsonl 留完整请求/响应
+    // + cron-last.json 记每个任务最近一次结果。
     if (source === 'cron') {
+      const at = new Date().toISOString()
+      const archiveEntry = {
+        at,
+        taskId: cronMeta?.taskId || '',
+        task: taskLabel || '定时任务',
+        summary: cronMeta?.summary || '',
+        request: cronMeta?.request || prompt,
+        response: text || '',
+        silent: !!silentTurn,
+        isError: !!result.isError,
+        tools: toolRecords.map(record => record.name),
+      }
+      try { store.appendCronArchive(principalId, archiveEntry) } catch {}
+      if (archiveEntry.taskId) {
+        try {
+          store.writeCronLast(principalId, archiveEntry.taskId, {
+            at,
+            text: String(text || '').slice(0, 500),
+            silent: !!silentTurn,
+            isError: !!result.isError,
+          })
+        } catch {}
+      }
       try {
         store.appendCronHistory(principalId, {
-          at: new Date().toISOString(),
+          at,
           task: taskLabel || '定时任务',
           text: text || '',
           silent: silentTurn,
@@ -682,8 +693,8 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
     }
 
     let savedContext = null
-    // cron 的 Agent 上下文是一次性的，不覆盖聊天会话的上下文统计/压缩比例。
-    if (!isCron && result.context) {
+    // cron 和聊天共用同一个 Agent 会话：上下文统计也一起更新（下次聊天按它算压缩比例）。
+    if (result.context) {
       try {
         savedContext = setSessionContext(principalId, finalSessionId, result.context)
         if (savedContext) {

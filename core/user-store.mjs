@@ -288,6 +288,60 @@ export function appendCronHistory(principalId, {
   return file
 }
 
+// ── 定时任务完整留档：cron-archive.jsonl + cron-last.json ──────────────────
+
+function cronArchiveFile(principalId) {
+  return path.join(principalDir(principalId), 'cron-archive.jsonl')
+}
+
+/** 每次 cron 运行追加一条完整记录（任务请求 + 回复 + 元信息）。 */
+export function appendCronArchive(principalId, entry = {}) {
+  ensureUser(principalId)
+  fs.appendFileSync(cronArchiveFile(principalId), JSON.stringify(entry) + '\n', 'utf-8')
+}
+
+/** 读最近 N 条留档（可按 taskId 过滤），按时间倒序。 */
+export function readCronArchive(principalId, { taskId = '', limit = 20 } = {}) {
+  const file = cronArchiveFile(principalId)
+  if (!fs.existsSync(file)) return []
+  let lines
+  try {
+    lines = fs.readFileSync(file, 'utf-8').split('\n').filter(Boolean)
+  } catch {
+    return []
+  }
+  const out = []
+  const max = Math.max(1, Math.min(200, Number(limit) || 20))
+  for (let i = lines.length - 1; i >= 0 && out.length < max; i--) {
+    try {
+      const item = JSON.parse(lines[i])
+      if (taskId && item.taskId !== taskId) continue
+      out.push(item)
+    } catch {}
+  }
+  return out
+}
+
+function cronLastFile(principalId) {
+  return path.join(principalDir(principalId), 'cron-last.json')
+}
+
+/** 所有任务最近一次结果：{ [taskId]: { at, text, silent, isError } } */
+export function readCronLast(principalId) {
+  try {
+    return readJson(cronLastFile(principalId), {}) || {}
+  } catch {
+    return {}
+  }
+}
+
+export function writeCronLast(principalId, taskId, entry = {}) {
+  if (!taskId) return
+  const map = readCronLast(principalId)
+  map[taskId] = entry
+  writeJson(cronLastFile(principalId), map)
+}
+
 export function readSessionDigestState(principalId, sessionId) {
   const file = path.join(sessionsDir(principalId), `${sessionId}.digest.json`)
   const data = readJson(file, null)

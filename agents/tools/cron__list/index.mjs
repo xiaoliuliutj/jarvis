@@ -9,30 +9,12 @@ import { z } from 'zod'
 import { listPrincipals } from '../../../core/principals.mjs'
 import { readCrons } from '../../../core/user-store.mjs'
 import { isScheduleReminderTask } from '../../../core/schedule-cron.mjs'
+import { cronSummaryOf, formatCronSchedule } from '../../../core/cron-info.mjs'
 
 const callerId = process.env.JARVIS_PRINCIPAL_ID
 const role = process.env.JARVIS_ROLE
 
 const server = new McpServer({ name: 'cron__list', version: '2.0.0' })
-
-function scheduleText(s = {}) {
-  if (s.at !== undefined) {
-    const d = new Date(Number(s.at))
-    const pad = (n) => String(n).padStart(2, '0')
-    return `一次性 ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-  }
-  if (s.idleHours !== undefined) {
-    let refire = ''
-    if (s.refireHoursMin !== undefined) refire = `，之后每${s.refireHoursMin}-${s.refireHoursMax ?? s.refireHoursMin}小时`
-    else if (s.refireHours !== undefined) refire = `，之后每${s.refireHours}小时`
-    const quiet = s.quietHours ? `，${s.quietHours.start}:00-${s.quietHours.end}:00 安静` : ''
-    return `空闲${s.idleHours}小时触发${refire}${quiet}`
-  }
-  const h = s.hour === undefined ? '*' : String(s.hour).padStart(2, '0')
-  const m = s.minute === undefined ? '*' : String(s.minute).padStart(2, '0')
-  const d = s.dayOfWeek === undefined ? '' : ` 周${s.dayOfWeek}`
-  return `${h}:${m}${d}`
-}
 
 server.tool(
   'cron__list',
@@ -57,7 +39,7 @@ server.tool(
       const crons = readCrons(id).filter(c => !isScheduleReminderTask(c))
       if (!crons.length) continue
       const lines = crons.map(c =>
-        `- id: ${c.id} | ${c.enabled ? '启用' : '禁用'} | ${scheduleText(c.schedule)} | ${c.prompt}`
+        `- id: ${c.id} | ${c.enabled ? '启用' : '禁用'} | ${formatCronSchedule(c.schedule)} | 简介：${cronSummaryOf(c)} | ${c.prompt}`
       )
       blocks.push(`### ${id}\n${lines.join('\n')}`)
     }
