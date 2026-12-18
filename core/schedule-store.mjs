@@ -22,6 +22,7 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { schedulesFile, ensureDir } from './paths.mjs'
 import { ensureUser } from './user-store.mjs'
+import { applyScheduleReminder, removeScheduleReminderTask } from './schedule-cron.mjs'
 
 const MAX_REMIND_MINUTES = 7 * 24 * 60
 const STATUSES = new Set(['pending', 'done', 'cancelled'])
@@ -137,6 +138,8 @@ export function addSchedule(principalId, input) {
   const schedules = readSchedules(principalId)
   schedules.push(schedule)
   writeSchedules(principalId, schedules)
+  // 日程调用定时任务：在 crons.json 里登记一条一次性提醒任务（失败不影响日程本身）
+  try { applyScheduleReminder(principalId, schedule) } catch (err) { console.error('[schedule] 登记提醒任务失败:', err?.message || err) }
   return schedule
 }
 
@@ -165,6 +168,8 @@ export function updateSchedule(principalId, id, updates) {
   schedule.updatedAt = new Date().toISOString()
 
   writeSchedules(principalId, schedules)
+  // 日程改动后重建/撤掉对应的提醒任务（完成、取消、改时间都会走到这里）
+  try { applyScheduleReminder(principalId, schedule) } catch (err) { console.error('[schedule] 更新提醒任务失败:', err?.message || err) }
   return schedule
 }
 
@@ -174,6 +179,7 @@ export function deleteSchedule(principalId, id) {
   if (index === -1) throw new Error(`找不到日程：${id}`)
   const [removed] = schedules.splice(index, 1)
   writeSchedules(principalId, schedules)
+  try { removeScheduleReminderTask(principalId, id) } catch (err) { console.error('[schedule] 撤销提醒任务失败:', err?.message || err) }
   return removed
 }
 
@@ -183,6 +189,7 @@ export function markReminderSent(principalId, id) {
   if (!schedule) return
   schedule.reminderSentAt = new Date().toISOString()
   writeSchedules(principalId, schedules)
+  try { removeScheduleReminderTask(principalId, id) } catch (err) { console.error('[schedule] 撤销提醒任务失败:', err?.message || err) }
 }
 
 export function formatDateTime(iso) {

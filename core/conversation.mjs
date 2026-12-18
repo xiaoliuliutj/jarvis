@@ -15,6 +15,7 @@
 import { getPrincipal } from './principals.mjs'
 import * as store from './user-store.mjs'
 import { buildSystemPrompt, buildTimeLine } from './prompt.mjs'
+import { formatUserContextLine } from './user-context.mjs'
 import { prepareState, markWorkEnded } from './state.mjs'
 import { buildCanUseTool } from './permissions.mjs'
 import { buildMcpServers, getToolProfileSettings } from './tools.mjs'
@@ -375,7 +376,10 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       const prepared = prepareState(principalId, { isChat: !isCron, recentAssistant })
       moodLine = prepared.line
     } catch {}
-    const agentPrompt = `${handoffBlock}${buildTimeLine()}${moodLine}${recentCronBlock}${cronPromptLabel}${prompt}`
+    // 主人状态（位置/活动/可打扰）：和「当前时间」一样只拼在尾部，不动 system 前缀。
+    let userContextLine = ''
+    try { userContextLine = formatUserContextLine(principalId) } catch {}
+    const agentPrompt = `${handoffBlock}${buildTimeLine()}${userContextLine}${moodLine}${recentCronBlock}${cronPromptLabel}${prompt}`
 
     const runOnce = async () => {
       result = null

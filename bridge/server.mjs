@@ -26,8 +26,9 @@ import { generateInterimNotice } from '../core/interim-notice.mjs'
 import { runTurn } from '../core/conversation.mjs'
 import { Scheduler } from '../core/scheduler.mjs'
 import { startCronManager } from '../core/cron.mjs'
-import { startScheduleManager } from '../core/schedule.mjs'
+import { syncAllScheduleReminders, buildScheduleReminderPrompt, markScheduleReminderSent, findSchedule, SCHEDULE_TASK_KIND } from '../core/schedule.mjs'
 import { formatScheduleReminder } from '../core/schedule-store.mjs'
+import { recordAndroidLocation } from '../core/user-context.mjs'
 import { orderDeliveryAccounts } from '../core/delivery.mjs'
 import { listDevices, isToolEnabled, readSettings as readAppSettings } from '../core/app-store.mjs'
 import { getExternalToolDefinition } from '../core/external-tools.mjs'
@@ -435,6 +436,9 @@ export function routeIncoming({
 }
 
 // ── 用户 Cron（main 的 cron 在 Electron 里跑） ───────────────────────────────
+// 「定时任务」是独立的调度引擎（core/cron.mjs）。日程的提醒也是一种内部一次性
+// 定时任务（kind=schedule_reminder）：到点由 cron 引擎触发，这里用最新的「主人状态」
+// 现拼提醒 prompt，提醒后把日程标为已提醒。日程本身不再有自己的轮询器。
 
 const cron = startCronManager({
   // main 的 cron 在 Electron 进程里跑；这里动态覆盖所有非 main 用户
@@ -442,29 +446,46 @@ const cron = startCronManager({
   onEvent: (event) => broadcast(event),
   enqueue: (principalId, fn) => scheduler.enqueue(principalId, fn),
   getLastActivity: getLastActivityFor,
-  runTask: (principal, task) => runTurn({
-    principalId: principal.id,
-    prompt: task.prompt,
-    source: 'cron',
-    taskLabel: task.id || '定时任务',
-    // 固定时间的任务打「定时任务」标；空闲主动消息不打标
-    cronTag: !task.schedule?.idleHours,
-    emit: (event) => broadcast({
-      ...event,
-      sourceType: getPrimaryAccount(principal)?.sourceType,
-      displayName: principal.displayName,
-    }),
-  }),
+  runTask: (principal, task) => {
+    const isScheduleReminder = task.kind === SCHEDULE_TASK_KIND
+    const prompt = isScheduleReminder
+      ? (buildScheduleReminderPrompt(principal.id, task.scheduleId) || task.prompt)
+      : task.prompt
+    return runTurn({
+      principalId: principal.id,
+      prompt,
+      source: 'cron',
+      taskLabel: isScheduleReminder ? '日程提醒' : (task.id || '定时任务'),
+      // 固定时间的任务打「定时任务」标；空闲主动消息、日程提醒不打标
+      cronTag: !task.schedule?.idleHours && !isScheduleReminder,
+      emit: (event) => broadcast({
+        ...event,
+        sourceType: getPrimaryAccount(principal)?.sourceType,
+        displayName: principal.displayName,
+      }),
+    })
+  },
   deliver: async (principal, task, result) => {
-    if (result.isError) return
+    const isScheduleReminder = task.kind === SCHEDULE_TASK_KIND
+    // 日程提醒：无论文案发没发出去，都标记已提醒（一次性任务已被 cron 引擎删除；
+    // 不标记的话下次启动对账会把这条提醒重建出来重发）
+    if (isScheduleReminder && task.scheduleId) markScheduleReminderSent(principal.id, task.scheduleId)
+
+    // 日程提醒的模型回合失败/空文本 → 退回模板文案，尽量把提醒发出去（旧行为）
+    let replyText = result.text
+    if (isScheduleReminder && (result.isError || !replyText)) {
+      const item = findSchedule(principal.id, task.scheduleId)
+      if (item) replyText = formatScheduleReminder(item)
+    }
+    if (result.isError && !isScheduleReminder) return
     // [SILENT]：夜间等场景下不打扰用户（runTurn 已统一清理，silent 回合 text 为空）
-    if (!result.text) {
+    if (!replyText) {
       logInfo('cron.silent', '', { principalId: principal.id, taskId: task.id })
       return
     }
     // App 在线时优先发到 App，否则回退到微信等主账号
-    const account = await sendToPrincipal(principal, result.text, {
-      tag: task.schedule?.idleHours ? '' : 'cron',
+    const account = await sendToPrincipal(principal, replyText, {
+      tag: task.schedule?.idleHours || isScheduleReminder ? '' : 'cron',
     })
     if (!account) {
       logWarn('cron.no-account', '', { principalId: principal.id, taskId: task.id })
@@ -472,50 +493,15 @@ const cron = startCronManager({
     }
     logInfo('cron.deliver', '', { principalId: principal.id, taskId: task.id, sourceType: account.sourceType })
     await deliverOutbox(principal.id, account.sourceType, account.accountId, account.externalUserId)
-    broadcast({ type: 'cron_result', principalId: principal.id, taskId: task.id, text: result.text, sessionId: result.sessionId })
+    broadcast({ type: 'cron_result', principalId: principal.id, taskId: task.id, text: replyText, sessionId: result.sessionId })
   },
 })
 
-// ── 用户日程提醒（main 的日程在 Electron 里跑） ─────────────────────────────
-
-const schedule = startScheduleManager({
-  principalFilter: (p) => p.id !== 'pc-main',
-  enqueue: (principalId, fn) => scheduler.enqueue(principalId, fn),
-  deliver: async (principal, item) => {
-    const target = pickDeliveryAccount(principal) || getPrimaryAccount(principal)
-    if (!target) throw new Error('没有可发送的账号')
-
-    // 用当前用户的人设生成提醒文案；模型不可用时退回模板
-    let text = formatScheduleReminder(item)
-    try {
-      const result = await runTurn({
-        principalId: principal.id,
-        prompt: `【日程提醒】现在是用户设置的日程提醒时间，请用符合你人设的语气给用户发一条简短的提醒。\n日程：${item.title}\n${item.notes ? `备注：${item.notes}\n` : ''}要求：口语化、简短（1-3 句）、保持你的人设，不用 Markdown。`,
-        source: 'cron',
-        taskLabel: '日程提醒',
-        emit: (event) => broadcast({
-          ...event,
-          principalId: principal.id,
-          sourceType: target.sourceType,
-          displayName: principal.displayName,
-        }),
-      })
-      if (result?.text && !result.isError) text = result.text
-    } catch (err) {
-      logWarn('schedule.persona.fail', err.message, { principalId: principal.id })
-    }
-
-    // App 在线时优先发到 App，否则回退到微信等主账号
-    const sent = await sendToPrincipal(principal, text)
-    if (!sent) throw new Error('提醒发送失败：没有可用渠道')
-    logInfo('schedule.remind', item.title || '', { principalId: principal.id, sourceType: sent.sourceType })
-  },
-  onEvent: (event) => {
-    if (event.type === 'schedule_reminder') {
-      console.log(`[schedule] 提醒已发送: ${event.principalId}`)
-    }
-  },
-})
+// 启动对账：把现有 pending 日程的提醒同步成定时任务（幂等，缺的补上、孤儿清掉）
+for (const p of listPrincipals()) {
+  if (p.id === 'pc-main') continue
+  try { syncAllScheduleReminders(p.id) } catch (err) { console.error('[schedule] 启动同步失败', p.id, err?.message || err) }
+}
 
 // ── 启动 adapter ──────────────────────────────────────────────────────────────
 
@@ -765,6 +751,10 @@ app.post('/internal/native-tool', async (req, res) => {
       return res.status(502).json({ ok: false, error: result?.error || '手机执行失败' })
     }
     const text = result.result?.text || (result.result?.delivered ? '通知已发送' : '已执行')
+    // 手机定位拿到就顺手写进「主人状态」（异步补地名，不阻塞本次返回）
+    if (tool === 'android_location' && result.result?.text) {
+      try { recordAndroidLocation(principalId, result.result.text) } catch {}
+    }
     return res.json({ ok: true, result: result.result || {}, text })
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message })
@@ -788,7 +778,6 @@ server.on('error', (err) => {
 function shutdown() {
   console.log('[bridge] shutting down...')
   cron.stop()
-  schedule.stop()
   clearInterval(moodDriftTimer)
   for (const adapter of Object.values(adapters)) adapter.stop?.()
   server.close()

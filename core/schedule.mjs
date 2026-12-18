@@ -1,80 +1,66 @@
 /**
- * 每用户日程提醒。
+ * 日程的提醒执行层：把日程的提醒交给独立的定时任务引擎。
  *
- * 和 cron 一样：
- *   - 用户日程在 Bridge 进程里轮询
- *   - main 日程在 Electron 进程里轮询
- *   - 只读取自己的 schedules.json，只往自己的账号/窗口投递
- *
- * 提醒窗口：[startAt - remindBefore, startAt + 15 分钟]
- * 超过窗口的错过提醒不再补发，避免重启后刷屏。
+ * 过去日程有自己的轮询器（每 10 秒扫 schedules.json），和定时任务的执行层混在一起。
+ * 现在：
+ *   - 日程只管数据（schedules.json / schedule-store.mjs）
+ *   - 增/改/完成/取消日程时，由 schedule-cron.mjs 在 crons.json 里登记/更新/撤掉
+ *     一条一次性的内部定时任务（kind='schedule_reminder'）
+ *   - 到点由定时任务引擎（core/cron.mjs）触发，bridge/electron 用本模块现拼提醒 prompt
+ *     （带上最新的「主人状态」）
+ *   - 日程不再有自己的轮询器
  */
 
-import { listPrincipals } from './principals.mjs'
 import { readSchedules, markReminderSent } from './schedule-store.mjs'
+import { formatUserContextLine } from './user-context.mjs'
+import {
+  SCHEDULE_TASK_KIND,
+  reconcileScheduleReminders,
+} from './schedule-cron.mjs'
 
-const TICK_MS = 10_000
-const GRACE_MS = 15 * 60 * 1000
+export { SCHEDULE_TASK_KIND }
 
-/** 提醒窗口：[startAt - remindBefore, startAt + 15 分钟] */
-export function isScheduleDue(item, now = Date.now()) {
-  if (!item || item.status !== 'pending' || item.reminderSentAt) return false
-  const start = new Date(item.startAt).getTime()
-  if (Number.isNaN(start)) return false
-  const remindAt = start - (item.remindBeforeMinutes || 0) * 60_000
-  return now >= remindAt && now <= start + GRACE_MS
+/** 启动时对账：把现有 pending 日程的提醒任务补齐 / 清理孤儿任务。 */
+export function syncAllScheduleReminders(principalId) {
+  try {
+    return reconcileScheduleReminders(principalId, readSchedules(principalId))
+  } catch (err) {
+    console.error(`[schedule] 同步 ${principalId} 的提醒任务失败:`, err?.message || err)
+    return false
+  }
 }
 
-export function startScheduleManager({
-  principalIds = null,
-  principalFilter = null,
-  deliver,
-  enqueue = (_id, fn) => fn(),
-  onEvent = () => {},
-}) {
-  const inFlight = new Set()
-
-  async function tick() {
-    const now = Date.now()
-    const principals = listPrincipals()
-      .filter(p => !principalIds || principalIds.includes(p.id))
-      .filter(p => !principalFilter || principalFilter(p))
-
-    for (const principal of principals) {
-      let schedules
-      try {
-        schedules = readSchedules(principal.id)
-      } catch (err) {
-        console.error(`[schedule] 读取 ${principal.id} 日程失败:`, err.message)
-        continue
-      }
-
-      for (const item of schedules) {
-        if (!isScheduleDue(item, now)) continue
-
-        const key = `${principal.id}:${item.id}`
-        if (inFlight.has(key)) continue
-        inFlight.add(key)
-
-        onEvent({ type: 'schedule_due', principalId: principal.id, scheduleId: item.id })
-        enqueue(principal.id, async () => {
-          try {
-            await deliver(principal, item)
-            markReminderSent(principal.id, item.id)
-            onEvent({ type: 'schedule_reminder', principalId: principal.id, schedule: item })
-          } catch (err) {
-            console.error(`[schedule] ${principal.id}/${item.id} 提醒失败:`, err.message)
-            onEvent({ type: 'schedule_error', principalId: principal.id, scheduleId: item.id, error: err.message })
-          } finally {
-            inFlight.delete(key)
-          }
-        })
-      }
-    }
+export function findSchedule(principalId, scheduleId) {
+  try {
+    return readSchedules(principalId).find(s => s.id === scheduleId) || null
+  } catch {
+    return null
   }
+}
 
-  const timer = setInterval(tick, TICK_MS)
-  timer.unref?.()
-  console.log('[schedule] 日程提醒已启动')
-  return { stop: () => clearInterval(timer) }
+/**
+ * 定时任务触发日程提醒时现拼 prompt：带最新的主人状态（位置/活动/能不能打扰）。
+ * 日程已不存在则返回 null。
+ */
+export function buildScheduleReminderPrompt(principalId, scheduleId) {
+  const schedule = findSchedule(principalId, scheduleId)
+  if (!schedule) return null
+  const ctxLine = formatUserContextLine(principalId).trim()
+  return [
+    '【日程提醒】现在是用户设置的日程提醒时间，请用符合你人设的语气给用户发一条简短的提醒。',
+    `日程：${schedule.title}`,
+    schedule.notes ? `备注：${schedule.notes}` : '',
+    ctxLine,
+    '要求：口语化、简短（1-3 句）、保持你的人设，不用 Markdown。',
+  ].filter(Boolean).join('\n')
+}
+
+/** 提醒已发出后标记（schedule-store 顺手会把对应提醒任务撤掉）。 */
+export function markScheduleReminderSent(principalId, scheduleId) {
+  try {
+    markReminderSent(principalId, scheduleId)
+    return true
+  } catch {
+    return false
+  }
 }

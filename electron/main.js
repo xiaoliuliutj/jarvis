@@ -18,7 +18,6 @@ const PC_MAIN_ID = 'pc-main'
 
 let core = null
 let mainCron = null
-let mainSchedule = null
 let win = null
 
 // ── 单实例锁 ──────────────────────────────────────────────────────────────────
@@ -227,18 +226,37 @@ async function loadRenderer() {
 
 // ── main cron ────────────────────────────────────────────────────────────────
 // main 的定时任务在 Electron 内执行，和主会话共用 main lane / 同一把 principal 锁。
+// 日程提醒也是内部一次性定时任务（kind=schedule_reminder），到点由 cron 引擎触发：
+// 外部用户日程在 Bridge 里发回自己的账号；main 日程只推送到 PC UI（schedule-reminder）。
 
 function startMainCron() {
   mainCron = core.cron.startCronManager({
     principalIds: [PC_MAIN_ID],
-    runTask: (principal, task) => withMainTurn(() => core.conversation.runTurn({
-      principalId: principal.id,
-      prompt: task.prompt,
-      source: 'cron',
-      taskLabel: task.id || '定时任务',
-      emit: (event) => win?.webContents.send('cron-event', event),
-    })),
+    runTask: (principal, task) => {
+      if (task.kind === core.schedule.SCHEDULE_TASK_KIND) {
+        const item = core.schedule.findSchedule(principal.id, task.scheduleId)
+        if (item) {
+          console.log(`[schedule] main reminder: ${item.title}`)
+          win?.webContents.send('schedule-reminder', {
+            principalId: principal.id,
+            schedule: item,
+          })
+        }
+        return Promise.resolve({ text: '', isError: false, sessionId: null })
+      }
+      return withMainTurn(() => core.conversation.runTurn({
+        principalId: principal.id,
+        prompt: task.prompt,
+        source: 'cron',
+        taskLabel: task.id || '定时任务',
+        emit: (event) => win?.webContents.send('cron-event', event),
+      }))
+    },
     deliver: async (principal, task, result) => {
+      if (task.kind === core.schedule.SCHEDULE_TASK_KIND) {
+        core.schedule.markScheduleReminderSent(principal.id, task.scheduleId)
+        return
+      }
       win?.webContents.send('cron-result', {
         principalId: principal.id,
         taskId: task.id,
@@ -251,23 +269,8 @@ function startMainCron() {
     enqueue: (_id, fn) => fn(),
     onEvent: (event) => win?.webContents.send('cron-event', event),
   })
-}
-
-// ── main 日程提醒 ─────────────────────────────────────────────────────────────
-// 外部用户日程在 Bridge 里发回自己的账号；main 日程只推送到 PC UI。
-
-function startMainSchedule() {
-  mainSchedule = core.schedule.startScheduleManager({
-    principalIds: [PC_MAIN_ID],
-    enqueue: (_id, fn) => fn(),
-    deliver: async (principal, item) => {
-      console.log(`[schedule] main reminder: ${item.title}`)
-      win?.webContents.send('schedule-reminder', {
-        principalId: principal.id,
-        schedule: item,
-      })
-    },
-  })
+  // 启动对账：把 pending 日程的提醒同步进定时任务引擎（幂等）
+  try { core.schedule.syncAllScheduleReminders(PC_MAIN_ID) } catch (err) { console.error('[schedule] main 启动同步失败:', err?.message || err) }
 }
 
 // ── 启动 ──────────────────────────────────────────────────────────────────────
@@ -283,7 +286,6 @@ app.whenReady().then(async () => {
   await initCore()
   createWindow()
   startMainCron()
-  startMainSchedule()
   connectBridgeWS()
 })
 
@@ -391,7 +393,6 @@ function connectBridgeWS() {
 
 app.on('will-quit', () => {
   mainCron?.stop()
-  mainSchedule?.stop()
   if (bridgeReconnectTimer) clearTimeout(bridgeReconnectTimer)
   bridgeWs?.close()
 })

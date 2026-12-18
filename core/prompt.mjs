@@ -51,6 +51,14 @@ const TOOL_HINT_SCHEDULE = `
 - 提醒只会发给设置日程的当前用户，不会发给其他用户。
 - 完成/取消的日程会在压缩时归档：最近 30 条进长期记忆「日程」区（prompt 里能看到），更早的进工作区「日程历史.md」；用户提到过去的日程时按关键词去查。
 - 活着的日程不常驻 prompt：需要时用 schedule__list 查，查到的日程才进入当前上下文。
+- 日程的提醒由独立的定时任务引擎到点触发（日程会自动登记内部提醒任务），日程本身不负责计时。
+`
+
+const TOOL_HINT_USER_CONTEXT = `
+### 主人状态
+- 「主人状态」（位置 + 在做什么 + 能不能打扰）写在 user-context.json，用 user_context 工具查看或更新；每轮开头【主人状态】那一行就是它。
+- 主人说自己在哪、在做什么（如“我在公司”“今天在家”“在加班”“累了”）时，顺手用 user_context 更新，别只在回复里说说。
+- 定位工具（android_location / my_location）拿到位置会自动写进主人状态；日程提醒和主动联系会参考它。
 `
 
 const TOOL_HINT_RESTART = `
@@ -107,7 +115,7 @@ function buildToolHint(profile = 'full') {
   if (profile !== 'cron') {
     parts.push(TOOL_HINT_MANAGE, TOOL_HINT_PERSONA)
   }
-  parts.push(TOOL_HINT_CRON, TOOL_HINT_SCHEDULE)
+  parts.push(TOOL_HINT_CRON, TOOL_HINT_SCHEDULE, TOOL_HINT_USER_CONTEXT)
   if (profile !== 'cron') parts.push(TOOL_HINT_DIAGRAM)
   if (profile === 'full') {
     parts.push(TOOL_HINT_RESTART)

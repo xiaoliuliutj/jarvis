@@ -8,6 +8,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 import { listPrincipals } from '../../../core/principals.mjs'
 import { readCrons } from '../../../core/user-store.mjs'
+import { isScheduleReminderTask } from '../../../core/schedule-cron.mjs'
 
 const callerId = process.env.JARVIS_PRINCIPAL_ID
 const role = process.env.JARVIS_ROLE
@@ -52,7 +53,8 @@ server.tool(
 
     const blocks = []
     for (const id of targets) {
-      const crons = readCrons(id)
+      // 日程提醒用的内部任务（kind=schedule_reminder）由日程系统管理，不在定时任务列表里展示
+      const crons = readCrons(id).filter(c => !isScheduleReminderTask(c))
       if (!crons.length) continue
       const lines = crons.map(c =>
         `- id: ${c.id} | ${c.enabled ? '启用' : '禁用'} | ${scheduleText(c.schedule)} | ${c.prompt}`

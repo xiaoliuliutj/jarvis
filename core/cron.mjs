@@ -202,11 +202,13 @@ export function startCronManager({
             let due = false
             if (task.schedule?.at !== undefined) {
               // 一次性节点唤醒：到点触发一次；无论是否真的发消息，任务都删掉。
-              // 过期超过 2 小时不补发（App 可能中途没开），安静时段也不打扰。
+              // 过期超过 2 小时不补发（App 可能中途没开）；任务可带自己的 maxLateMs
+              // （日程提醒任务用它把补发窗口卡到「日程时间 + 15 分钟」），安静时段也不打扰。
               const nowMs = Date.now()
               if (!isAtDue(task.schedule, nowMs)) continue
               removeOneShotTask(principal.id, task.id)
-              if (isAtExpired(task.schedule, nowMs)) continue
+              const maxLate = Number.isFinite(task.schedule.maxLateMs) ? task.schedule.maxLateMs : undefined
+              if (isAtExpired(task.schedule, nowMs, maxLate)) continue
               if (task.schedule.quietHours && inQuietHours(task.schedule.quietHours, now)) continue
               if (!claimMinuteSlot(principal.id, task.id, minuteKey)) continue
               fired.add(key)
@@ -220,6 +222,8 @@ export function startCronManager({
               })
               if (due) idleNextFire.set(key, nextIdleFireAt(task.schedule, Date.now()))
             } else {
+              // 固定时间任务也可以带安静时段：落在安静时段直接跳过
+              if (task.schedule?.quietHours && inQuietHours(task.schedule.quietHours, now)) continue
               if (!matchesNow(task.schedule, now, getPrincipalState())) continue
               if (fired.has(key)) continue
               if (!claimMinuteSlot(principal.id, task.id, minuteKey)) continue

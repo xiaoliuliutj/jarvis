@@ -297,6 +297,7 @@ const CRON_SYSTEM_ALLOW = new Set([
   'abstract_image',
   'festival_query',
   'my_location',
+  'user_context',
   // 短信/定位/闹钟巡检必需
   'android_native',
 ])

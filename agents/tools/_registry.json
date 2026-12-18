@@ -201,5 +201,13 @@
     "createdAt": "2026-12-17T15:20:00.000Z",
     "version": "1.0.0",
     "summary": "设置自己的心情状态"
+  },
+  {
+    "name": "user_context",
+    "description": "主人状态（位置/活动）：get 查看当前推导出的主人状态；update 更新主人正在做什么（活动）或所在位置（主人聊天里提到的）",
+    "enabled": true,
+    "createdAt": "2026-12-18T11:51:36.508Z",
+    "version": "1.0.0",
+    "summary": "查看或更新主人当前状态"
   }
 ]

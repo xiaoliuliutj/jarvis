@@ -5,6 +5,7 @@ import { execFileSync } from 'child_process'
 import { writeFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import { recordLocation } from '../../../core/user-context.mjs'
 
 const server = new McpServer({ name: 'my_location', version: '1.0.0' })
 
@@ -136,6 +137,22 @@ server.tool(
     if (!loc) {
       return { content: [{ type: 'text', text: '❌ 无法检测位置：系统定位不可用，IP 归属地查询也失败了' }] }
     }
+    // 顺手写进「主人状态」（定位拿到就落盘；失败不影响本次结果）
+    try {
+      const pid = process.env.JARVIS_PRINCIPAL_ID
+      if (pid) {
+        const accuracyM = typeof loc.accuracy === 'string'
+          ? (Number(String(loc.accuracy).replace(/[^\d.]/g, '')) || null)
+          : null
+        recordLocation(pid, {
+          lat: loc.lat,
+          lon: loc.lon,
+          accuracyM,
+          city: loc.city || '',
+          source: loc.source === 'windows' ? 'windows' : 'ip',
+        })
+      }
+    } catch {}
     return { content: [{ type: 'text', text: JSON.stringify(loc, null, 2) }] }
   }
 )
