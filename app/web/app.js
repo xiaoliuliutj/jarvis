@@ -161,6 +161,9 @@
     usagePriceSave: $('usagePriceSave'),
     usagePriceStatus: $('usagePriceStatus'),
     taskRefreshBtn: $('taskRefreshBtn'),
+    taskSummary: $('taskSummary'),
+    scheduleCount: $('scheduleCount'),
+    cronCount: $('cronCount'),
     addScheduleBtn: $('addScheduleBtn'),
     addCronBtn: $('addCronBtn'),
     scheduleList: $('scheduleList'),
@@ -2369,12 +2372,24 @@
     const data = state.tasks
     if (!data) return
     const now = Date.parse(data.now) || Date.now()
-    renderScheduleList(data.schedules || [], now)
-    renderCronList(data.crons || [])
+    const schedules = data.schedules || []
+    const crons = data.crons || []
+    if (el.taskSummary) {
+      const upcomingCount = schedules.filter(s => s.status === 'pending' && Date.parse(s.startAt) >= now - 5 * 60000).length
+      const activeCrons = crons.filter(c => c.enabled).length
+      const parts = [
+        upcomingCount ? `${upcomingCount} 条待提醒日程` : '暂无待提醒日程',
+        activeCrons ? `${activeCrons} 个定时任务启用` : '定时任务未启用',
+      ]
+      el.taskSummary.textContent = parts.join(' · ')
+    }
+    renderScheduleList(schedules, now)
+    renderCronList(crons)
   }
 
   function renderScheduleList(items, now) {
     el.scheduleList.textContent = ''
+    if (el.scheduleCount) el.scheduleCount.textContent = String(items.length)
     if (!items.length) {
       const empty = document.createElement('div')
       empty.className = 'task-empty'
@@ -2400,11 +2415,70 @@
       for (const s of rest.slice(0, 30)) details.appendChild(buildScheduleCard(s, now))
       el.scheduleList.appendChild(details)
     }
+    requestAnimationFrame(() => setupNotesClamp(el.scheduleList))
+  }
+
+  function scheduleStatusClass(s, now) {
+    if (s.status === 'done') return 'is-done'
+    if (s.status === 'cancelled') return 'is-cancelled'
+    if (s.status === 'pending') {
+      if (s.reminderSentAt) return 'is-reminded'
+      return new Date(s.startAt).getTime() < now ? 'is-overdue' : 'is-pending'
+    }
+    return 'is-pending'
+  }
+
+  function scheduleDateParts(iso) {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return { date: '--', time: '' }
+    const nowY = new Date().getFullYear()
+    const date = d.getFullYear() === nowY
+      ? `${taskPad(d.getMonth() + 1)}-${taskPad(d.getDate())}`
+      : `${d.getFullYear()}-${taskPad(d.getMonth() + 1)}-${taskPad(d.getDate())}`
+    return { date, time: `${taskPad(d.getHours())}:${taskPad(d.getMinutes())}` }
+  }
+
+  function setupNotesClamp(root) {
+    for (const notes of root.querySelectorAll('.task-notes')) {
+      if (notes.dataset.clampChecked === '1') continue
+      if (notes.classList.contains('expanded')) continue
+      if (!notes.clientHeight) continue
+      notes.dataset.clampChecked = '1'
+      if (notes.scrollHeight <= notes.clientHeight + 2) continue
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'task-notes-toggle'
+      btn.dataset.act = 'notes-toggle'
+      btn.textContent = '展开全文'
+      notes.insertAdjacentElement('afterend', btn)
+    }
   }
 
   function buildScheduleCard(s, now) {
+    const status = s.status || 'pending'
+    const overdue = status === 'pending' && new Date(s.startAt).getTime() < now
     const card = document.createElement('div')
-    card.className = 'task-card' + (s.status !== 'pending' ? ' done' : '')
+    card.className = 'task-card sched-card'
+      + (status !== 'pending' ? ' done is-' + status : '')
+      + (overdue ? ' is-overdue' : '')
+      + (s.priority === 'high' ? ' priority-high' : '')
+
+    const main = document.createElement('div')
+    main.className = 'sched-main'
+
+    const when = document.createElement('div')
+    when.className = 'sched-when'
+    const { date, time } = scheduleDateParts(s.startAt)
+    const dateEl = document.createElement('span')
+    dateEl.className = 'sched-date'
+    dateEl.textContent = date
+    const timeEl = document.createElement('span')
+    timeEl.className = 'sched-time'
+    timeEl.textContent = time || '--:--'
+    when.append(dateEl, timeEl)
+
+    const content = document.createElement('div')
+    content.className = 'sched-content'
 
     const head = document.createElement('div')
     head.className = 'task-card-head'
@@ -2412,48 +2486,58 @@
     title.className = 'task-title'
     title.textContent = s.title || '（无标题）'
     const st = document.createElement('span')
-    st.className = 'task-status'
+    st.className = 'task-status ' + scheduleStatusClass(s, now)
     st.textContent = scheduleStatusText(s, now)
     head.append(title, st)
 
     const meta = document.createElement('div')
     meta.className = 'task-meta'
-    meta.textContent = `时间 ${formatTaskTime(s.startAt)} ｜ 提前 ${s.remindBeforeMinutes || 0} 分钟`
-    card.append(head, meta)
+    if (s.priority === 'high') {
+      const flag = document.createElement('span')
+      flag.className = 'task-flag'
+      flag.textContent = '重要'
+      meta.append(flag, ' · ')
+    }
+    const remind = Number(s.remindBeforeMinutes) || 0
+    meta.append(remind > 0 ? `提前 ${remind} 分钟提醒` : '准时提醒')
+    content.append(head, meta)
 
     if (s.notes) {
       const notes = document.createElement('div')
       notes.className = 'task-notes'
       notes.textContent = s.notes
-      card.appendChild(notes)
+      content.appendChild(notes)
     }
     if (s.outcome) {
       const oc = document.createElement('div')
-      oc.className = 'task-notes'
+      oc.className = 'task-outcome'
       oc.textContent = `结果：${s.outcome}`
-      card.appendChild(oc)
+      content.appendChild(oc)
     }
+
+    main.append(when, content)
 
     const actions = document.createElement('div')
     actions.className = 'task-actions'
     const mk = (label, act, cls) => {
       const b = document.createElement('button')
       b.type = 'button'
-      b.className = 'ghost-btn compact' + (cls ? ' ' + cls : '')
+      b.className = 'task-btn' + (cls ? ' ' + cls : '')
       b.dataset.act = act
       b.dataset.id = s.id
       b.textContent = label
       actions.appendChild(b)
     }
     mk('编辑', 'schedule-edit')
-    if (s.status === 'pending') mk('完成', 'schedule-done')
-    mk('删除', 'schedule-delete', 'danger-btn')
-    card.appendChild(actions)
+    if (status === 'pending') mk('完成', 'schedule-done', 'primary')
+    mk('删除', 'schedule-delete', 'danger')
+    card.append(main, actions)
     return card
   }
 
   function renderCronList(items) {
     el.cronList.textContent = ''
+    if (el.cronCount) el.cronCount.textContent = String(items.length)
     if (!items.length) {
       const empty = document.createElement('div')
       empty.className = 'task-empty'
@@ -2475,21 +2559,32 @@
 
   function buildCronCard(c) {
     const card = document.createElement('div')
-    card.className = 'task-card' + (c.enabled ? '' : ' off')
+    card.className = 'task-card cron-card' + (c.enabled ? '' : ' off')
 
     const head = document.createElement('div')
     head.className = 'task-card-head'
+    const titleWrap = document.createElement('span')
+    titleWrap.className = 'cron-title-wrap'
+    const dot = document.createElement('span')
+    dot.className = 'cron-dot' + (c.enabled ? '' : ' off')
     const title = document.createElement('span')
     title.className = 'task-title'
     title.textContent = c.summary || c.id
+    titleWrap.append(dot, title)
     const st = document.createElement('span')
-    st.className = 'task-status'
+    st.className = 'task-status ' + (c.enabled ? 'is-on' : 'is-off')
     st.textContent = c.enabled ? '启用' : '停用'
-    head.append(title, st)
+    head.append(titleWrap, st)
 
     const meta = document.createElement('div')
-    meta.className = 'task-meta'
-    meta.textContent = `${c.scheduleText || '未设置时间'} ｜ id: ${c.id}`
+    meta.className = 'task-meta cron-meta'
+    const sched = document.createElement('span')
+    sched.className = 'cron-sched'
+    sched.textContent = c.scheduleText || '未设置时间'
+    const idEl = document.createElement('span')
+    idEl.className = 'cron-id'
+    idEl.textContent = c.id
+    meta.append(sched, idEl)
 
     const last = document.createElement('div')
     last.className = 'task-last'
@@ -2500,7 +2595,7 @@
     const mk = (label, act, cls) => {
       const b = document.createElement('button')
       b.type = 'button'
-      b.className = 'ghost-btn compact' + (cls ? ' ' + cls : '')
+      b.className = 'task-btn' + (cls ? ' ' + cls : '')
       b.dataset.act = act
       b.dataset.id = c.id
       b.textContent = label
@@ -2509,15 +2604,29 @@
     mk('编辑', 'cron-edit')
     mk(c.enabled ? '停用' : '启用', 'cron-toggle')
     mk('记录', 'cron-history')
-    mk('删除', 'cron-delete', 'danger-btn')
+    mk('删除', 'cron-delete', 'danger')
 
     card.append(head, meta, last, actions)
     return card
   }
 
+  el.scheduleList.addEventListener('toggle', (e) => {
+    if (e.target && e.target.classList && e.target.classList.contains('task-more')) {
+      setupNotesClamp(el.scheduleList)
+    }
+  }, true)
+
   el.scheduleList.addEventListener('click', async (e) => {
     const btn = e.target.closest && e.target.closest('button[data-act]')
     if (!btn) return
+    if (btn.dataset.act === 'notes-toggle') {
+      const notes = btn.previousElementSibling
+      if (notes) {
+        const expanded = notes.classList.toggle('expanded')
+        btn.textContent = expanded ? '收起' : '展开全文'
+      }
+      return
+    }
     const id = btn.dataset.id
     const item = (state.tasks?.schedules || []).find(s => s.id === id)
     if (!item) return

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123b2f" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.png" />
-  <link rel="stylesheet" href="/style.css?v=103" />
+  <link rel="stylesheet" href="/style.css?v=104" />
   <title>Jarvis</title>
 </head>
 <body>
@@ -137,20 +137,25 @@
       </section>
 
       <section id="view-tasks" class="view hidden">
-        <div class="page-head">
-          <h2>任务</h2>
-          <button id="taskRefreshBtn" class="ghost-btn compact" type="button">刷新</button>
+        <div class="page-head tasks-head">
+          <div>
+            <h2>任务</h2>
+            <div id="taskSummary" class="page-sub">日程与定时任务</div>
+          </div>
+          <button id="taskRefreshBtn" class="icon-btn-square" type="button" aria-label="刷新" title="刷新">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          </button>
         </div>
 
-        <div class="section-head">
-          <h3>日程</h3>
-          <button id="addScheduleBtn" class="ghost-btn compact" type="button">＋ 日程</button>
+        <div class="section-head task-section-head">
+          <h3>日程<span id="scheduleCount" class="section-count"></span></h3>
+          <button id="addScheduleBtn" class="add-btn" type="button">＋ 日程</button>
         </div>
         <div id="scheduleList" class="task-list"></div>
 
-        <div class="section-head">
-          <h3>定时任务</h3>
-          <button id="addCronBtn" class="ghost-btn compact" type="button">＋ 定时任务</button>
+        <div class="section-head task-section-head">
+          <h3>定时任务<span id="cronCount" class="section-count"></span></h3>
+          <button id="addCronBtn" class="add-btn" type="button">＋ 定时任务</button>
         </div>
         <div id="cronList" class="task-list"></div>
       </section>
@@ -279,11 +284,27 @@
     </main>
 
     <nav id="bottomNav">
-      <button class="nav-btn active" data-tab="chat"><span>会话</span><span id="chatUnread" class="nav-badge hidden"></span></button>
-      <button class="nav-btn" data-tab="tools"><span>工具</span></button>
-      <button class="nav-btn" data-tab="usage"><span>用量</span></button>
-      <button class="nav-btn" data-tab="tasks"><span>任务</span></button>
-      <button class="nav-btn" data-tab="settings"><span>设置</span></button>
+      <button class="nav-btn active" data-tab="chat">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span>
+        <span class="nav-label">会话</span>
+        <span id="chatUnread" class="nav-badge hidden"></span>
+      </button>
+      <button class="nav-btn" data-tab="tasks">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+        <span class="nav-label">任务</span>
+      </button>
+      <button class="nav-btn" data-tab="tools">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></span>
+        <span class="nav-label">工具</span>
+      </button>
+      <button class="nav-btn" data-tab="usage">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></span>
+        <span class="nav-label">用量</span>
+      </button>
+      <button class="nav-btn" data-tab="settings">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+        <span class="nav-label">设置</span>
+      </button>
     </nav>
   </div>
 
@@ -600,6 +621,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=113"></script>
+  <script src="/app.js?v=114"></script>
 </body>
 </html>
