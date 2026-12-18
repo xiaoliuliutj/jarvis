@@ -1816,31 +1816,45 @@ body.viewer-open { overflow: hidden; }
 
 /* ── 任务栏（日程 + 定时任务） ─────────────────────────────────────────── */
 .tasks-head { margin-bottom: 14px; }
-.tasks-head + .task-section-head { margin-top: 4px; }
-.task-section-head { margin: 16px 2px 8px; }
-.task-section-head h3 {
-  display: inline-flex;
+.task-tabbar {
+  display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 14px;
-  font-weight: 650;
+  gap: 10px;
+  margin: 0 0 10px;
 }
-.section-count {
+.task-tabs {
+  flex: 1 1 auto;
+  display: flex;
+  align-self: stretch;
+}
+.task-tabs button {
+  flex: 1 1 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 6px;
+  gap: 6px;
+  padding: 8px 8px;
+  font-family: inherit;
+  white-space: nowrap;
+}
+.task-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
   border-radius: 999px;
-  background: #edeae0;
-  color: var(--muted);
-  font-size: 10.5px;
+  background: rgba(18, 59, 47, 0.08);
+  color: inherit;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
+  opacity: 0.75;
 }
-.section-count:empty { display: none; }
+.task-tabs button.active .task-tab-count { background: #e6efe9; opacity: 1; }
+.task-tab-count:empty { display: none; }
 .add-btn {
   flex: 0 0 auto;
   padding: 5px 12px;

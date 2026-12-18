@@ -70,6 +70,7 @@
     usageFetchedAt: 0,
     tasks: null,
     tasksLoading: false,
+    taskTab: 'schedule',
     editScheduleId: '',
     editCronId: '',
     archiveCronId: '',
@@ -162,6 +163,9 @@
     usagePriceStatus: $('usagePriceStatus'),
     taskRefreshBtn: $('taskRefreshBtn'),
     taskSummary: $('taskSummary'),
+    taskTabs: $('taskTabs'),
+    schedulePane: $('schedulePane'),
+    cronPane: $('cronPane'),
     scheduleCount: $('scheduleCount'),
     cronCount: $('cronCount'),
     addScheduleBtn: $('addScheduleBtn'),
@@ -2879,6 +2883,25 @@
   }
   el.cronArchiveClose.addEventListener('click', () => el.cronArchiveModal.classList.add('hidden'))
   el.taskRefreshBtn.addEventListener('click', () => loadTasks())
+
+  function showTaskTab(name) {
+    const tab = name === 'cron' ? 'cron' : 'schedule'
+    state.taskTab = tab
+    for (const btn of el.taskTabs.querySelectorAll('button[data-task-tab]')) {
+      btn.classList.toggle('active', btn.dataset.taskTab === tab)
+    }
+    el.schedulePane.classList.toggle('hidden', tab !== 'schedule')
+    el.cronPane.classList.toggle('hidden', tab !== 'cron')
+    el.addScheduleBtn.classList.toggle('hidden', tab !== 'schedule')
+    el.addCronBtn.classList.toggle('hidden', tab !== 'cron')
+    if (el.views.tasks) el.views.tasks.scrollTop = 0
+    if (tab === 'schedule') requestAnimationFrame(() => setupNotesClamp(el.scheduleList))
+  }
+  el.taskTabs.addEventListener('click', (e) => {
+    const btn = e.target.closest && e.target.closest('button[data-task-tab]')
+    if (btn) showTaskTab(btn.dataset.taskTab)
+  })
+  showTaskTab(state.taskTab)
 
   // ── tabs ────────────────────────────────────────────────────────────────
 
