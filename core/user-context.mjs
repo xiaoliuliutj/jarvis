@@ -257,7 +257,8 @@ export function deriveUserContext(principalId, { now = new Date() } = {}) {
   const ongoing = (s) => {
     const start = scheduleStartMs(s)
     if (!Number.isFinite(start)) return false
-    const end = start + (Number(s.durationMinutes) || 60) * 60_000
+    const durationMin = Number(s.estimatedMinutes) || Number(s.durationMinutes) || 60
+    const end = start + durationMin * 60_000
     return nowMs >= start && nowMs < end
   }
   const currentSchedule = pending.find(ongoing) || null

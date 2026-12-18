@@ -22,9 +22,11 @@ import { appendScheduleHistory } from './schedule-history.mjs'
 // 长期记忆「日程」区上限：默认保留最近 30 条终态日程
 const MAX_ENTRIES = 30
 
-/** 终态：完成/取消后不会再变化，可以归档进长期记忆 */
+/** 终态：完成/取消，或已停止询问的未确定（含旧版遗留），可以归档进长期记忆 */
 function isSettled(item) {
-  return item?.status === 'done' || item?.status === 'cancelled'
+  if (!item) return false
+  if (item.status === 'done' || item.status === 'cancelled') return true
+  return item.status === 'unconfirmed' && !!item.confirmStoppedAt
 }
 
 function formatWhen(iso) {
@@ -45,6 +47,10 @@ export function scheduleMemoryContent(schedule) {
   if (schedule.status === 'cancelled') {
     return `${when} ${title}（已取消）`
   }
+  if (schedule.status === 'unconfirmed') {
+    const outcome = String(schedule.outcome || '').trim().slice(0, 120)
+    return `${when} ${title}（未确定${outcome ? `：${outcome}` : ''}）`
+  }
   return `${when} ${title}（待办）`
 }
 
@@ -59,10 +65,12 @@ function pickData(schedule) {
     title: schedule.title,
     notes: schedule.notes || '',
     startAt: schedule.startAt,
-    doneAt: schedule.doneAt || null,
+    doneAt: schedule.doneAt || schedule.confirmStoppedAt || null,
     outcome: schedule.outcome || '',
     priority: schedule.priority || 'normal',
-    status: schedule.status === 'cancelled' ? 'cancelled' : 'done',
+    status: schedule.status === 'cancelled'
+      ? 'cancelled'
+      : (schedule.status === 'unconfirmed' ? 'unconfirmed' : 'done'),
   }
 }
 

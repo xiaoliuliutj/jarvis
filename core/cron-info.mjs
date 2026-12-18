@@ -48,7 +48,10 @@ export function formatCronSchedule(s = {}) {
   return `${d}${h}:${m}`
 }
 
-/** 是否是定时任务系统内部使用的任务（日程提醒等，不展示给用户）。 */
+/** 是否是定时任务系统内部使用的任务（日程提醒 / 日程完成确认，不展示给用户）。 */
 export function isInternalCronTask(task) {
-  return !!task && (task.kind === 'schedule_reminder' || String(task.id || '').startsWith('schedule-reminder:'))
+  return !!task && (
+    task.kind === 'schedule_reminder' || String(task.id || '').startsWith('schedule-reminder:')
+    || task.kind === 'schedule_confirm' || String(task.id || '').startsWith('schedule-confirm:')
+  )
 }

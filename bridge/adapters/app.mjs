@@ -1147,7 +1147,8 @@ function buildServer() {
   app.get('/api/v1/tasks', auth, (req, res) => {
     try {
       const { principal } = appPrincipalFor(req)
-      const schedules = readSchedules(principal.id)
+      // 旧版遗留关闭的未确定日程不再在 App 任务卡里展示（压缩时归档进长期记忆/历史）
+      const schedules = readSchedules(principal.id).filter(s => s.confirmSource !== 'legacy')
       const lastMap = readCronLast(principal.id)
       const crons = readCrons(principal.id)
         .filter(c => !isInternalCronTask(c))
@@ -1168,6 +1169,8 @@ function buildServer() {
         remindBeforeMinutes: b.remindBeforeMinutes,
         notes: b.notes,
         priority: b.priority,
+        estimatedMinutes: b.estimatedMinutes,
+        expectedDoneAt: b.expectedDoneAt,
         source: 'app',
       })
       res.json({ ok: true, schedule: item })
@@ -1181,7 +1184,7 @@ function buildServer() {
       const { principal } = appPrincipalFor(req)
       const b = req.body || {}
       const updates = {}
-      for (const k of ['title', 'startAt', 'remindBeforeMinutes', 'notes', 'priority', 'status', 'outcome']) {
+      for (const k of ['title', 'startAt', 'remindBeforeMinutes', 'notes', 'priority', 'status', 'outcome', 'estimatedMinutes', 'expectedDoneAt', 'confirmReply']) {
         if (b[k] !== undefined) updates[k] = b[k]
       }
       const item = updateSchedule(principal.id, req.params.id, updates)

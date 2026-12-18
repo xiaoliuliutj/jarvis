@@ -26,7 +26,7 @@ import { generateInterimNotice } from '../core/interim-notice.mjs'
 import { runTurn } from '../core/conversation.mjs'
 import { Scheduler } from '../core/scheduler.mjs'
 import { startCronManager } from '../core/cron.mjs'
-import { syncAllScheduleReminders, buildScheduleReminderPrompt, markScheduleReminderSent, findSchedule, SCHEDULE_TASK_KIND } from '../core/schedule.mjs'
+import { syncAllScheduleReminders, buildScheduleReminderPrompt, markScheduleReminderSent, findSchedule, prepareScheduleConfirm, formatScheduleConfirmTemplate, SCHEDULE_TASK_KIND, SCHEDULE_CONFIRM_KIND } from '../core/schedule.mjs'
 import { formatScheduleReminder } from '../core/schedule-store.mjs'
 import { cronSummaryOf } from '../core/cron-info.mjs'
 import { recordAndroidLocation } from '../core/user-context.mjs'
@@ -440,8 +440,10 @@ export function routeIncoming({
 
 // ── 用户 Cron（main 的 cron 在 Electron 里跑） ───────────────────────────────
 // 「定时任务」是独立的调度引擎（core/cron.mjs）。日程的提醒也是一种内部一次性
-// 定时任务（kind=schedule_reminder）：到点由 cron 引擎触发，这里用最新的「主人状态」
-// 现拼提醒 prompt，提醒后把日程标为已提醒。日程本身不再有自己的轮询器。
+// 定时任务里的日程内部任务：
+//   - kind=schedule_reminder：到点提醒（用最新主人状态现拼 prompt，提醒后标已提醒）
+//   - kind=schedule_confirm ：到预计完成时间询问是否完成（最多 3 次，问满后 24h 无回复视为完成）
+// 日程本身不再有自己的轮询器。
 
 const cron = startCronManager({
   // main 的 cron 在 Electron 进程里跑；这里动态覆盖所有非 main 用户
@@ -451,6 +453,28 @@ const cron = startCronManager({
   getLastActivity: getLastActivityFor,
   runTask: (principal, task) => {
     const isScheduleReminder = task.kind === SCHEDULE_TASK_KIND
+    const isScheduleConfirm = task.kind === SCHEDULE_CONFIRM_KIND
+    if (isScheduleConfirm) {
+      // 先推进确认状态（写 confirmCount / nextConfirmAt / 排下次任务）；skip/timeout 不发消息
+      const prep = prepareScheduleConfirm(principal.id, task)
+      if (prep.action !== 'ask') {
+        return Promise.resolve({ text: '', isError: false, sessionId: null, scheduleConfirm: prep.action })
+      }
+      return runTurn({
+        principalId: principal.id,
+        prompt: prep.prompt,
+        source: 'cron',
+        taskLabel: '日程完成确认',
+        cronTag: false,
+        cronMeta: { taskId: task.id || '', summary: '日程完成确认', request: task.prompt || prep.prompt },
+        emit: (event) => broadcast({
+          ...event,
+          sourceType: getPrimaryAccount(principal)?.sourceType,
+          displayName: principal.displayName,
+        }),
+      }).then((res) => ({ ...res, scheduleConfirm: 'ask', scheduleId: task.scheduleId }))
+        .catch((err) => ({ text: '', isError: true, error: err?.message || String(err), scheduleConfirm: 'ask', scheduleId: task.scheduleId }))
+    }
     const prompt = isScheduleReminder
       ? (buildScheduleReminderPrompt(principal.id, task.scheduleId) || task.prompt)
       : task.prompt
@@ -473,6 +497,29 @@ const cron = startCronManager({
   },
   deliver: async (principal, task, result) => {
     const isScheduleReminder = task.kind === SCHEDULE_TASK_KIND
+    const isScheduleConfirm = task.kind === SCHEDULE_CONFIRM_KIND
+
+    if (isScheduleConfirm) {
+      if (result.scheduleConfirm !== 'ask') {
+        logInfo('cron.silent', '', { principalId: principal.id, taskId: task.id, confirm: result.scheduleConfirm || 'skip' })
+        return
+      }
+      let replyText = result.text
+      if (result.isError || !replyText) {
+        replyText = formatScheduleConfirmTemplate(findSchedule(principal.id, task.scheduleId))
+      }
+      if (!replyText) return
+      const account = await sendToPrincipal(principal, replyText, { tag: '', cronSummary: '' })
+      if (!account) {
+        logWarn('cron.no-account', '', { principalId: principal.id, taskId: task.id })
+        return
+      }
+      logInfo('cron.deliver', '', { principalId: principal.id, taskId: task.id, sourceType: account.sourceType })
+      await deliverOutbox(principal.id, account.sourceType, account.accountId, account.externalUserId)
+      broadcast({ type: 'cron_result', principalId: principal.id, taskId: task.id, text: replyText, sessionId: result.sessionId })
+      return
+    }
+
     // 日程提醒：无论文案发没发出去，都标记已提醒（一次性任务已被 cron 引擎删除；
     // 不标记的话下次启动对账会把这条提醒重建出来重发）
     if (isScheduleReminder && task.scheduleId) markScheduleReminderSent(principal.id, task.scheduleId)

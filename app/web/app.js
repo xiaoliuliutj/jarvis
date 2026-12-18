@@ -177,6 +177,7 @@
     scheduleModalClose: $('scheduleModalClose'),
     scheduleTitleInput: $('scheduleTitleInput'),
     scheduleStartInput: $('scheduleStartInput'),
+    scheduleExpectedInput: $('scheduleExpectedInput'),
     scheduleRemindInput: $('scheduleRemindInput'),
     scheduleNotesInput: $('scheduleNotesInput'),
     schedulePriorityInput: $('schedulePriorityInput'),
@@ -2349,13 +2350,21 @@
   }
 
   function scheduleStatusText(s, now) {
-    if (s.status === 'done') return '已完成'
+    if (s.status === 'done') return s.confirmSource === 'timeout' ? '视为完成' : '已完成'
     if (s.status === 'cancelled') return '已取消'
+    if (s.status === 'unconfirmed') return '未确定'
     if (s.status === 'pending') {
+      const start = new Date(s.startAt).getTime()
+      if (start < now) return '待完成'
       if (s.reminderSentAt) return '已提醒'
-      return new Date(s.startAt).getTime() < now ? '已过期' : '待提醒'
+      return '待提醒'
     }
     return s.status || ''
+  }
+
+  function isActiveSchedule(s, now) {
+    if (s.status === 'unconfirmed') return !s.confirmStoppedAt && s.confirmSource !== 'legacy'
+    return s.status === 'pending' && Date.parse(s.startAt) >= now - 5 * 60000
   }
 
   async function loadTasks() {
@@ -2379,10 +2388,10 @@
     const schedules = data.schedules || []
     const crons = data.crons || []
     if (el.taskSummary) {
-      const upcomingCount = schedules.filter(s => s.status === 'pending' && Date.parse(s.startAt) >= now - 5 * 60000).length
+      const upcomingCount = schedules.filter(s => isActiveSchedule(s, now)).length
       const activeCrons = crons.filter(c => c.enabled).length
       const parts = [
-        upcomingCount ? `${upcomingCount} 条待提醒日程` : '暂无待提醒日程',
+        upcomingCount ? `${upcomingCount} 条待办日程` : '暂无待办日程',
         activeCrons ? `${activeCrons} 个定时任务启用` : '定时任务未启用',
       ]
       el.taskSummary.textContent = parts.join(' · ')
@@ -2402,7 +2411,7 @@
       return
     }
     const upcoming = items
-      .filter(s => s.status === 'pending' && Date.parse(s.startAt) >= now - 5 * 60000)
+      .filter(s => isActiveSchedule(s, now))
       .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt))
     const upcomingIds = new Set(upcoming.map(s => s.id))
     const rest = items
@@ -2423,11 +2432,13 @@
   }
 
   function scheduleStatusClass(s, now) {
-    if (s.status === 'done') return 'is-done'
+    if (s.status === 'done') return s.confirmSource === 'timeout' ? 'is-unconfirmed' : 'is-done'
     if (s.status === 'cancelled') return 'is-cancelled'
+    if (s.status === 'unconfirmed') return 'is-unconfirmed'
     if (s.status === 'pending') {
+      if (new Date(s.startAt).getTime() < now) return 'is-overdue'
       if (s.reminderSentAt) return 'is-reminded'
-      return new Date(s.startAt).getTime() < now ? 'is-overdue' : 'is-pending'
+      return 'is-pending'
     }
     return 'is-pending'
   }
@@ -2461,9 +2472,10 @@
   function buildScheduleCard(s, now) {
     const status = s.status || 'pending'
     const overdue = status === 'pending' && new Date(s.startAt).getTime() < now
+    const settled = status === 'done' || status === 'cancelled' || (status === 'unconfirmed' && !!s.confirmStoppedAt)
     const card = document.createElement('div')
     card.className = 'task-card sched-card'
-      + (status !== 'pending' ? ' done is-' + status : '')
+      + (settled ? ' done is-' + status : (status === 'unconfirmed' ? ' is-unconfirmed' : ''))
       + (overdue ? ' is-overdue' : '')
       + (s.priority === 'high' ? ' priority-high' : '')
 
@@ -2506,6 +2518,19 @@
     meta.append(remind > 0 ? `提前 ${remind} 分钟提醒` : '准时提醒')
     content.append(head, meta)
 
+    if (s.expectedDoneAt) {
+      const exp = document.createElement('div')
+      exp.className = 'task-meta task-expect'
+      const parts = [`预计完成 ${formatTaskTime(s.expectedDoneAt)}`]
+      if (s.status === 'unconfirmed') {
+        parts.push(`已询问 ${Number(s.confirmCount) || 0}/3 次`)
+        if (s.confirmStoppedAt) parts.push('已停止询问')
+        else if (s.nextConfirmAt) parts.push(`下次 ${formatTaskTime(s.nextConfirmAt)}`)
+      }
+      exp.textContent = parts.join(' · ')
+      content.appendChild(exp)
+    }
+
     if (s.notes) {
       const notes = document.createElement('div')
       notes.className = 'task-notes'
@@ -2533,7 +2558,9 @@
       actions.appendChild(b)
     }
     mk('编辑', 'schedule-edit')
-    if (status === 'pending') mk('完成', 'schedule-done', 'primary')
+    if (status === 'pending' || (status === 'unconfirmed' && !s.confirmStoppedAt)) {
+      mk('完成', 'schedule-done', 'primary')
+    }
     mk('删除', 'schedule-delete', 'danger')
     card.append(main, actions)
     return card
@@ -2683,6 +2710,7 @@
     el.scheduleModalTitle.textContent = item ? '编辑日程' : '新日程'
     el.scheduleTitleInput.value = item?.title || ''
     el.scheduleStartInput.value = item ? toLocalInputValue(item.startAt) : ''
+    el.scheduleExpectedInput.value = item?.expectedDoneAt ? toLocalInputValue(item.expectedDoneAt) : ''
     el.scheduleRemindInput.value = item?.remindBeforeMinutes ?? 0
     el.scheduleNotesInput.value = item?.notes || ''
     el.schedulePriorityInput.value = item?.priority || 'normal'
@@ -2708,6 +2736,8 @@
       notes: el.scheduleNotesInput.value.trim(),
       priority: el.schedulePriorityInput.value,
     }
+    const expectedDoneAt = el.scheduleExpectedInput.value
+    if (expectedDoneAt) body.expectedDoneAt = expectedDoneAt.replace('T', ' ')
     try {
       if (state.editScheduleId) {
         await api(`/api/v1/schedules/${encodeURIComponent(state.editScheduleId)}`, { method: 'PUT', body })

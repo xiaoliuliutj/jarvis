@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123b2f" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.png" />
-  <link rel="stylesheet" href="/style.css?v=105" />
+  <link rel="stylesheet" href="/style.css?v=106" />
   <title>Jarvis</title>
 </head>
 <body>
@@ -363,6 +363,9 @@
       <label>时间
         <input id="scheduleStartInput" type="datetime-local" />
       </label>
+      <label>预计完成时间（可选，留空默认按开始后 1 小时）
+        <input id="scheduleExpectedInput" type="datetime-local" />
+      </label>
       <label>提前提醒（分钟，0 = 准时）
         <input id="scheduleRemindInput" type="number" min="0" max="10080" step="1" placeholder="0" />
       </label>
@@ -624,6 +627,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=115"></script>
+  <script src="/app.js?v=116"></script>
 </body>
 </html>

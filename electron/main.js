@@ -245,6 +245,22 @@ function startMainCron() {
         }
         return Promise.resolve({ text: '', isError: false, sessionId: null })
       }
+      if (task.kind === core.schedule.SCHEDULE_CONFIRM_KIND) {
+        const prep = core.schedule.prepareScheduleConfirm(principal.id, task)
+        if (prep.action !== 'ask') {
+          return Promise.resolve({ text: '', isError: false, sessionId: null, scheduleConfirm: prep.action })
+        }
+        return withMainTurn(() => core.conversation.runTurn({
+          principalId: principal.id,
+          prompt: prep.prompt,
+          source: 'cron',
+          taskLabel: '日程完成确认',
+          cronTag: false,
+          cronMeta: { taskId: task.id || '', summary: '日程完成确认', request: task.prompt || prep.prompt },
+          emit: (event) => win?.webContents.send('cron-event', event),
+        })).then((res) => ({ ...res, scheduleConfirm: 'ask', scheduleId: task.scheduleId }))
+          .catch((err) => ({ text: '', isError: true, error: err?.message || String(err), scheduleConfirm: 'ask', scheduleId: task.scheduleId }))
+      }
       const summary = core.cronInfo.cronSummaryOf(task)
       return withMainTurn(() => core.conversation.runTurn({
         principalId: principal.id,
@@ -259,6 +275,22 @@ function startMainCron() {
     deliver: async (principal, task, result) => {
       if (task.kind === core.schedule.SCHEDULE_TASK_KIND) {
         core.schedule.markScheduleReminderSent(principal.id, task.scheduleId)
+        return
+      }
+      if (task.kind === core.schedule.SCHEDULE_CONFIRM_KIND) {
+        if (result.scheduleConfirm !== 'ask') return
+        let text = result.text
+        if (result.isError || !text) {
+          text = core.schedule.formatScheduleConfirmTemplate(core.schedule.findSchedule(principal.id, task.scheduleId))
+        }
+        if (!text) return
+        win?.webContents.send('cron-result', {
+          principalId: principal.id,
+          taskId: task.id,
+          text,
+          sessionId: result.sessionId,
+          isError: false,
+        })
         return
       }
       win?.webContents.send('cron-result', {

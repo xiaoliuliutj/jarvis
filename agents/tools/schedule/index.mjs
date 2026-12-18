@@ -32,21 +32,23 @@ function fail(err) {
 
 server.tool(
   'schedule__add',
-  '为当前用户添加日程，并设置提前提醒。startAt 用本地时间，例如 2026-11-20 15:00；remindBeforeMinutes 是提前多少分钟，0 表示准时。',
+  '为当前用户添加日程，并设置提前提醒和完成确认。startAt 用本地时间，例如 2026-11-20 15:00；remindBeforeMinutes 是提前多少分钟，0 表示准时。创建时必须按内容预估预计耗时 estimatedMinutes（如回复邮件 15、投论文 60、改论文 180、通勤按到达时长）；火车到站/航班落地/面试结束/体检结束等硬节点可以直接传 expectedDoneAt。实在估不出来才用 60 分钟兜底，不要不看内容就填固定值。',
   {
     title: z.string().min(1).describe('日程标题'),
     startAt: z.string().describe('日程时间，本地时间字符串或 ISO 8601，例如 2026-11-20 15:00'),
     remindBeforeMinutes: z.number().int().min(0).max(10080).optional().describe('提前多少分钟提醒，默认 0；1 天 = 1440'),
     notes: z.string().optional().describe('备注'),
     priority: z.enum(['low', 'normal', 'high']).optional().describe('优先级，默认 normal'),
+    estimatedMinutes: z.number().int().min(1).max(43200).optional().describe('预计需要多少分钟完成（按任务内容估，不填固定值；实在估不出来才用 60 兜底）'),
+    expectedDoneAt: z.string().optional().describe('预计完成时间（本地时间或 ISO 8601）；知道确切完成时刻（火车到站/航班落地/面试结束）时直接传，优先于 estimatedMinutes'),
   },
-  async ({ title, startAt, remindBeforeMinutes = 0, notes, priority = 'normal' }) => {
+  async ({ title, startAt, remindBeforeMinutes = 0, notes, priority = 'normal', estimatedMinutes, expectedDoneAt }) => {
     try {
-      const item = addSchedule(principalId, { title, startAt, remindBeforeMinutes, notes, priority })
+      const item = addSchedule(principalId, { title, startAt, remindBeforeMinutes, notes, priority, estimatedMinutes, expectedDoneAt })
       return {
         content: [{
           type: 'text',
-          text: `✅ 已添加日程：${item.title}\n时间：${formatDateTime(item.startAt)}\n提醒：${formatAdvance(item.remindBeforeMinutes)}\nid: ${item.id}`,
+          text: `✅ 已添加日程：${item.title}\n时间：${formatDateTime(item.startAt)}\n提醒：${formatAdvance(item.remindBeforeMinutes)}\n预计完成：${formatDateTime(item.expectedDoneAt)}${item.estimatedMinutes ? `（预计耗时 ${item.estimatedMinutes} 分钟）` : ''}\nid: ${item.id}`,
         }],
       }
     } catch (err) {
@@ -81,16 +83,19 @@ server.tool(
 
 server.tool(
   'schedule__update',
-  '修改当前用户自己的日程。修改时间或提前提醒后会重新等待提醒。用户说“做完了/完成了”时把 status 设为 done，并可在 outcome 里记一句结果；不要为此写长期记忆。',
+  '修改当前用户自己的日程。修改时间或预计完成时间后会重新等待提醒与确认。只有主人明确确认完成时才能标 done（聊天里说“做完了”→ confirmReply="done"，App 里点完成同理），你不能自己推断完成；主人说“没做/还没”→ confirmReply="not_done"。可在 outcome 里记一句结果；不要为此写长期记忆。',
   {
     id: z.string().describe('日程 id，先用 schedule__list 查看'),
     title: z.string().optional(),
     startAt: z.string().optional().describe('本地时间字符串或 ISO 8601'),
     remindBeforeMinutes: z.number().int().min(0).max(10080).optional(),
     notes: z.string().optional(),
-    status: z.enum(['pending', 'done', 'cancelled']).optional().describe('日程状态；done=已完成，cancelled=已取消，pending=恢复待办'),
+    status: z.enum(['pending', 'done', 'cancelled']).optional().describe('日程状态；done=已完成（仅主人确认后），cancelled=已取消，pending=恢复待办'),
     outcome: z.string().max(500).optional().describe('完成结果/简短备注（可选）'),
     priority: z.enum(['low', 'normal', 'high']).optional().describe('优先级，默认 normal'),
+    estimatedMinutes: z.number().int().min(1).max(43200).optional().describe('重新预估耗时（分钟）'),
+    expectedDoneAt: z.string().optional().describe('重新指定预计完成时间（本地时间或 ISO 8601）'),
+    confirmReply: z.enum(['done', 'not_done']).optional().describe('主人对完成确认询问的回答：done=确认完成，not_done=明确说没做完'),
   },
   async ({ id, ...updates } = {}) => {
     try {

@@ -1896,9 +1896,10 @@ body.viewer-open { overflow: hidden; }
 }
 .task-status.is-pending, .task-status.is-on { background: #e6efe9; color: #2c6b50; }
 .task-status.is-reminded { background: #e9eef5; color: #45617f; }
-.task-status.is-overdue { background: #f7edda; color: #94651e; }
+.task-status.is-overdue, .task-status.is-unconfirmed { background: #f7edda; color: #94651e; }
 .task-status.is-done, .task-status.is-cancelled, .task-status.is-off { background: #efede5; color: #858b85; }
 .task-meta { margin-top: 4px; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.task-meta.task-expect { margin-top: 2px; color: #86908a; }
 .task-flag { color: var(--amber); font-weight: 600; }
 .task-notes {
   margin-top: 7px;

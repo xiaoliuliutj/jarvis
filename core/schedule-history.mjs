@@ -41,8 +41,11 @@ function formatRow(schedule) {
     notes ? `备注：${notes}` : '',
   ].filter(Boolean).join('；')
   const tag = schedule.id ? ` <!-- schedule:${schedule.id} -->` : ''
-  const status = cancelled ? '已取消' : '已完成'
-  return `| ${formatWhen(schedule.startAt)} | ${title}${tag} | ${status} | ${formatWhen(schedule.doneAt)} | ${detail} |`
+  const status = cancelled
+    ? '已取消'
+    : (schedule.status === 'unconfirmed' ? '未确定' : '已完成')
+  const endAt = schedule.doneAt || schedule.confirmStoppedAt || ''
+  return `| ${formatWhen(schedule.startAt)} | ${title}${tag} | ${status} | ${endAt ? formatWhen(endAt) : '—'} | ${detail} |`
 }
 
 /**
