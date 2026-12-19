@@ -70,7 +70,6 @@
     usageFetchedAt: 0,
     tasks: null,
     tasksLoading: false,
-    taskTab: 'schedule',
     editScheduleId: '',
     editCronId: '',
     archiveCronId: '',
@@ -97,7 +96,8 @@
       apps: $('view-apps'),
       tools: $('view-tools'),
       usage: $('view-usage'),
-      tasks: $('view-tasks'),
+      schedule: $('view-schedule'),
+      cron: $('view-cron'),
       ledger: $('view-ledger'),
       settings: $('view-settings'),
     },
@@ -164,15 +164,15 @@
     usagePriceCurrency: $('usagePriceCurrency'),
     usagePriceSave: $('usagePriceSave'),
     usagePriceStatus: $('usagePriceStatus'),
-    taskRefreshBtn: $('taskRefreshBtn'),
-    tasksBackBtn: $('tasksBackBtn'),
+    scheduleBackBtn: $('scheduleBackBtn'),
+    cronBackBtn: $('cronBackBtn'),
+    scheduleRefreshBtn: $('scheduleRefreshBtn'),
+    cronRefreshBtn: $('cronRefreshBtn'),
     appGrid: $('appGrid'),
-    taskSummary: $('taskSummary'),
-    taskTabs: $('taskTabs'),
+    scheduleSummary: $('scheduleSummary'),
+    cronSummary: $('cronSummary'),
     schedulePane: $('schedulePane'),
     cronPane: $('cronPane'),
-    scheduleCount: $('scheduleCount'),
-    cronCount: $('cronCount'),
     addScheduleBtn: $('addScheduleBtn'),
     addCronBtn: $('addCronBtn'),
     scheduleList: $('scheduleList'),
@@ -2440,14 +2440,13 @@
     const now = Date.parse(data.now) || Date.now()
     const schedules = data.schedules || []
     const crons = data.crons || []
-    if (el.taskSummary) {
+    if (el.scheduleSummary) {
       const upcomingCount = schedules.filter(s => isActiveSchedule(s, now)).length
+      el.scheduleSummary.textContent = upcomingCount ? `${upcomingCount} 条待办日程` : '暂无待办日程'
+    }
+    if (el.cronSummary) {
       const activeCrons = crons.filter(c => c.enabled).length
-      const parts = [
-        upcomingCount ? `${upcomingCount} 条待办日程` : '暂无待办日程',
-        activeCrons ? `${activeCrons} 个定时任务启用` : '定时任务未启用',
-      ]
-      el.taskSummary.textContent = parts.join(' · ')
+      el.cronSummary.textContent = activeCrons ? `${activeCrons} 个定时任务启用` : '定时任务未启用'
     }
     renderScheduleList(schedules, now)
     renderCronList(crons)
@@ -2455,7 +2454,6 @@
 
   function renderScheduleList(items, now) {
     el.scheduleList.textContent = ''
-    if (el.scheduleCount) el.scheduleCount.textContent = String(items.length)
     if (!items.length) {
       const empty = document.createElement('div')
       empty.className = 'task-empty'
@@ -2621,7 +2619,6 @@
 
   function renderCronList(items) {
     el.cronList.textContent = ''
-    if (el.cronCount) el.cronCount.textContent = String(items.length)
     if (!items.length) {
       const empty = document.createElement('div')
       empty.className = 'task-empty'
@@ -2970,26 +2967,8 @@
     })
   }
   el.cronArchiveClose.addEventListener('click', () => el.cronArchiveModal.classList.add('hidden'))
-  el.taskRefreshBtn.addEventListener('click', () => loadTasks())
-
-  function showTaskTab(name) {
-    const tab = name === 'cron' ? 'cron' : 'schedule'
-    state.taskTab = tab
-    for (const btn of el.taskTabs.querySelectorAll('button[data-task-tab]')) {
-      btn.classList.toggle('active', btn.dataset.taskTab === tab)
-    }
-    el.schedulePane.classList.toggle('hidden', tab !== 'schedule')
-    el.cronPane.classList.toggle('hidden', tab !== 'cron')
-    el.addScheduleBtn.classList.toggle('hidden', tab !== 'schedule')
-    el.addCronBtn.classList.toggle('hidden', tab !== 'cron')
-    if (el.views.tasks) el.views.tasks.scrollTop = 0
-    if (tab === 'schedule') requestAnimationFrame(() => setupNotesClamp(el.scheduleList))
-  }
-  el.taskTabs.addEventListener('click', (e) => {
-    const btn = e.target.closest && e.target.closest('button[data-task-tab]')
-    if (btn) showTaskTab(btn.dataset.taskTab)
-  })
-  showTaskTab(state.taskTab)
+  el.scheduleRefreshBtn.addEventListener('click', () => loadTasks())
+  el.cronRefreshBtn.addEventListener('click', () => loadTasks())
 
   // ── 账本 ────────────────────────────────────────────────────────────────
   let ledgerMonth = ''
@@ -3164,8 +3143,8 @@
 
   // ── tabs ────────────────────────────────────────────────────────────────
 
-  // 子页面归属哪个底部导航（应用里的「任务」「账本」高亮「应用」；工具从设置进入高亮「设置」）
-  const NAV_PARENT = { tasks: 'apps', ledger: 'apps', tools: 'settings' }
+  // 子页面归属哪个底部导航（应用里的「日程」「定时任务」「账本」高亮「应用」；工具从设置进入高亮「设置」）
+  const NAV_PARENT = { schedule: 'apps', cron: 'apps', ledger: 'apps', tools: 'settings' }
 
   function showTab(name) {
     if (!el.views[name]) return
@@ -3184,7 +3163,7 @@
     renderMinimizedShelf()
     if (name === 'tools') loadTools()
     if (name === 'usage') loadUsage()
-    if (name === 'tasks') loadTasks()
+    if (name === 'schedule' || name === 'cron') loadTasks()
     if (name === 'ledger') loadLedger()
     if (name === 'settings') loadSettings()
     syncChatVisible()
@@ -3201,7 +3180,8 @@
       if (tile) showTab(tile.dataset.openApp)
     })
   }
-  if (el.tasksBackBtn) el.tasksBackBtn.addEventListener('click', () => showTab('apps'))
+  if (el.scheduleBackBtn) el.scheduleBackBtn.addEventListener('click', () => showTab('apps'))
+  if (el.cronBackBtn) el.cronBackBtn.addEventListener('click', () => showTab('apps'))
   if (el.ledgerBackBtn) el.ledgerBackBtn.addEventListener('click', () => showTab('apps'))
   if (el.toolsBackBtn) el.toolsBackBtn.addEventListener('click', () => showTab('settings'))
   if (el.openToolsBtn) el.openToolsBtn.addEventListener('click', () => showTab('tools'))
