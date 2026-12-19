@@ -30,6 +30,7 @@ import { syncAllScheduleReminders, buildScheduleReminderPrompt, markScheduleRemi
 import { formatScheduleReminder } from '../core/schedule-store.mjs'
 import { cronSummaryOf } from '../core/cron-info.mjs'
 import { recordAndroidLocation } from '../core/user-context.mjs'
+import { ingestLedgerEvent } from '../core/notify-ledger.mjs'
 import { orderDeliveryAccounts } from '../core/delivery.mjs'
 import { listDevices, isToolEnabled, readSettings as readAppSettings } from '../core/app-store.mjs'
 import { getExternalToolDefinition } from '../core/external-tools.mjs'
@@ -602,7 +603,43 @@ function buildEmailNotificationPrompt(event) {
   ].join('\n')
 }
 
+// 支付/短信事件 → 自动记账（不走 LLM，纯规则解析 + 去重 + 入账；出行类才发提醒）
+function handleLedgerDeviceEvent({ principalId, deviceId, event }) {
+  const principal = getPrincipal(principalId)
+  if (!principal) return
+  const result = ingestLedgerEvent(principalId, event)
+  if (!result || result.action === 'ignored' || result.action === 'duplicate') return
+  if (result.action === 'error') {
+    logWarn('notify.ledger.error', result.error || '', { principalId, kind: event.kind || '' })
+    return
+  }
+  logInfo('notify.ledger', result.action, {
+    principalId,
+    kind: event.kind || '',
+    app: event.app || '',
+    entryId: result.entry?.id || '',
+    category: result.entry?.category || '',
+    amount: result.entry?.amount ?? null,
+    direction: result.entry?.direction || '',
+  })
+  if (!result.notifyText) return
+  sendToPrincipal(principal, result.notifyText, { tag: '', cronSummary: '' })
+    .then(async (account) => {
+      if (!account) {
+        logWarn('notify.ledger.no-account', '', { principalId })
+        return
+      }
+      await deliverOutbox(principal.id, account.sourceType, account.accountId, account.externalUserId)
+      broadcast({ type: 'cron_result', principalId: principal.id, taskId: 'device-ledger', text: result.notifyText, sessionId: null })
+    })
+    .catch(err => logError('notify.ledger.deliver_fail', err?.message || String(err), { principalId }))
+}
+
 function handleDeviceEvent({ principalId, deviceId, event }) {
+  if (event && (event.kind === 'sms_received' || event.kind === 'payment_notification')) {
+    handleLedgerDeviceEvent({ principalId, deviceId, event })
+    return
+  }
   if (!event || !DEVICE_EVENT_KINDS.has(event.kind)) return
   const raw = [event.title, event.text].filter(Boolean).join('\n').trim()
   if (!raw) return

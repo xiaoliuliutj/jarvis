@@ -183,8 +183,14 @@ public class MainActivity extends Activity {
     }
 
     private void requestSmsPermissionIfNeeded() {
-        if (SmsHelper.hasPermission(this)) return;
-        requestPermissions(new String[]{Manifest.permission.READ_SMS}, REQ_SMS);
+        boolean readGranted = checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED;
+        boolean receiveGranted = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
+        if (readGranted && receiveGranted) return;
+        if (!readGranted) {
+            requestPermissions(new String[]{Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS}, REQ_SMS);
+        } else {
+            requestPermissions(new String[]{Manifest.permission.RECEIVE_SMS}, REQ_SMS);
+        }
     }
 
     @Override

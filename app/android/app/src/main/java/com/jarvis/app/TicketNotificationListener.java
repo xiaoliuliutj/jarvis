@@ -54,6 +54,22 @@ public class TicketNotificationListener extends NotificationListenerService {
         MAIL_APP_LABELS.put("com.google.android.gm", "Gmail");
     }
 
+    /** 支付类 App：微信支付、支付宝、云闪付、常见银行 App 的支付通知 → 自动记账。 */
+    private static final Map<String, String> PAYMENT_APP_LABELS = new HashMap<>();
+    static {
+        PAYMENT_APP_LABELS.put("com.tencent.mm", "微信");
+        PAYMENT_APP_LABELS.put("com.eg.android.AlipayGphone", "支付宝");
+        PAYMENT_APP_LABELS.put("com.unionpay", "云闪付");
+        PAYMENT_APP_LABELS.put("com.android.bankabc", "中国农业银行");
+        PAYMENT_APP_LABELS.put("com.icbc", "中国工商银行");
+        PAYMENT_APP_LABELS.put("com.icbc.android", "中国工商银行");
+        PAYMENT_APP_LABELS.put("com.chinamworld.main", "中国建设银行");
+        PAYMENT_APP_LABELS.put("cmb.pb", "招商银行");
+        PAYMENT_APP_LABELS.put("com.chinamworld.bocmbci", "中国银行");
+        PAYMENT_APP_LABELS.put("com.bankcomm.Bankcomm", "交通银行");
+        PAYMENT_APP_LABELS.put("com.yitong.mbank.psbc", "中国邮政储蓄银行");
+    }
+
     private static final String[] KEYWORDS_12306 = {
             "出票", "购票", "车票", "候补", "改签", "退票", "列车", "车次", "检票", "抢票", "订单"
     };
@@ -87,20 +103,35 @@ public class TicketNotificationListener extends NotificationListenerService {
             String pkg = sbn.getPackageName();
             String ticketApp = APP_LABELS.get(pkg);
             String mailApp = MAIL_APP_LABELS.get(pkg);
-            if (ticketApp == null && mailApp == null) return;
+            String paymentApp = PAYMENT_APP_LABELS.get(pkg);
+            if (ticketApp == null && mailApp == null && paymentApp == null) return;
 
             Notification n = sbn.getNotification();
             if (n == null || n.extras == null) return;
             // 跳过常驻通知（抢票进度条之类会频繁刷新）
             if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) return;
-            // 票务只认单条通知；邮件 App 的汇总通知（「N 封新邮件」）也算新邮件触发
+            // 票务/支付只认单条通知；邮件 App 的汇总通知（「N 封新邮件」）也算新邮件触发
             if (mailApp == null && (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
 
             String title = charSeqText(n.extras.getCharSequence(Notification.EXTRA_TITLE));
             String body = extractBody(n.extras);
             String full = (title + "\n" + body).trim();
             if (full.isEmpty()) return;
-            if (mailApp == null && !looksLikeTicket(pkg, full)) return;
+
+            String kind = null;
+            String appLabel = null;
+            if (mailApp != null) {
+                kind = "email_notification";
+                appLabel = mailApp;
+            } else if (ticketApp != null && looksLikeTicket(pkg, full)) {
+                kind = "ticket_notification";
+                appLabel = ticketApp;
+            }
+            if (kind == null && paymentApp != null && looksLikePayment(pkg, full)) {
+                kind = "payment_notification";
+                appLabel = paymentApp;
+            }
+            if (kind == null) return;
 
             String signature = signatureOf(pkg, full);
             if (isDuplicate(this, signature)) return;
@@ -108,9 +139,9 @@ public class TicketNotificationListener extends NotificationListenerService {
             long now = System.currentTimeMillis();
             JSONObject event = new JSONObject();
             event.put("id", "evt_" + now + "_" + signature.substring(0, 8));
-            event.put("kind", mailApp != null ? "email_notification" : "ticket_notification");
+            event.put("kind", kind);
             event.put("package", pkg);
-            event.put("app", mailApp != null ? mailApp : ticketApp);
+            event.put("app", appLabel);
             event.put("title", title.length() > 120 ? title.substring(0, 120) : title);
             event.put("text", body.isEmpty() ? title : body);
             event.put("at", now);
@@ -166,6 +197,27 @@ public class TicketNotificationListener extends NotificationListenerService {
         }
         return text.contains("车票")
                 && (text.contains("出票") || text.contains("购票") || text.contains("改签"));
+    }
+
+    private static final String[] PAYMENT_KEYWORDS = {
+            "支付", "付款", "收款", "到账", "消费", "交易", "扣款", "转账", "入账", "退款", "退货", "支出"
+    };
+
+    /** 支付通知初筛：带金额 + 支付类词；微信还要求命中微信支付相关字样，避免普通聊天误报。 */
+    private static boolean looksLikePayment(String pkg, String text) {
+        if (text == null || text.isEmpty()) return false;
+        boolean hasAmount = text.matches("(?s).*(¥|￥|人民币|\\d+(?:\\.\\d{1,2})?\\s*元|\\d+\\.\\d{2}).*");
+        if (!hasAmount) return false;
+        boolean hasWord = false;
+        for (String keyword : PAYMENT_KEYWORDS) {
+            if (text.contains(keyword)) { hasWord = true; break; }
+        }
+        if (!hasWord) return false;
+        if ("com.tencent.mm".equals(pkg)) {
+            return text.contains("微信支付") || text.contains("支付凭证") || text.contains("收款到账")
+                    || text.contains("支付成功") || text.contains("付款成功");
+        }
+        return true;
     }
 
     private static String signatureOf(String pkg, String text) {

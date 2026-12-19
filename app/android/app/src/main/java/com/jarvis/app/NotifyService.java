@@ -739,6 +739,7 @@ public class NotifyService extends Service {
                 sb.append("通知监听（通知使用权）：").append(TicketNotificationListener.isEnabled(this) ? "已开启" : "未开启").append("\n");
                 sb.append("系统通知权限：").append(hasPermission(this) ? "已开启" : "未开启").append("\n");
                 sb.append("短信权限：").append(SmsHelper.hasPermission(this) ? "已开启" : "未开启").append("\n");
+                sb.append("短信到达推送：").append(checkSelfPermission(android.Manifest.permission.RECEIVE_SMS) == android.content.pm.PackageManager.PERMISSION_GRANTED ? "已开启" : "未开启").append("\n");
                 sb.append("定位权限：").append(LocationHelper.hasPermission(this) ? "已开启" : "未开启").append("\n");
                 sb.append("后台通知服务：").append(serviceRunning ? "运行中" : "未运行");
                 resultText = sb.toString();
