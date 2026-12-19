@@ -487,6 +487,21 @@ export function listLedgerEntries(principalId, { month = '', category = '', keyw
 
 // ── 文本格式化（工具 / 脚本共用） ────────────────────────────────────────────
 
+/** 这笔钱的来源标签（支付通知 App / 银行短信 / 手动），对账用。 */
+export function entrySourceLabels(entry) {
+  const labels = []
+  for (const s of entry?.sources || []) {
+    let label = ''
+    if (s.kind === 'sms_received') label = '银行短信'
+    else if (s.kind === 'payment_notification') label = s.app || '支付通知'
+    else if (s.kind === 'manual') label = '手动'
+    else label = s.app || s.kind || ''
+    if (label && !labels.includes(label)) labels.push(label)
+  }
+  if (!labels.length && entry?.channelLabel) labels.push(entry.channelLabel)
+  return labels
+}
+
 export function formatEntryLine(e) {
   const d = new Date(e.time)
   const md = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -494,7 +509,9 @@ export function formatEntryLine(e) {
   const cat = [e.category || '其他', e.detail].filter(Boolean).join('/')
   const label = e.merchant || e.channelLabel || '—'
   const note = e.note ? `（${e.note}）` : ''
-  return `[${e.id}] ${md} ${dir} ¥${Number(e.amount).toFixed(2)} · ${cat} · ${label}${note}`
+  const sources = entrySourceLabels(e)
+  const srcText = sources.length ? ` · 来源:${sources.join('+')}` : ''
+  return `[${e.id}] ${md} ${dir} ¥${Number(e.amount).toFixed(2)} · ${cat} · ${label}${note}${srcText}`
 }
 
 export function formatSummaryText(summary, { month = '', budget = null } = {}) {
