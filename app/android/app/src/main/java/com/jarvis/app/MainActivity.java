@@ -21,6 +21,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.service.notification.NotificationListenerService;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -120,6 +121,17 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         NotifyService.setAppVisible(this, true);
+        rebindNotificationListenerIfNeeded();
+    }
+
+    /** 应用更新后系统可能不会自动重绑通知监听服务：已授权时主动请求重绑。 */
+    private void rebindNotificationListenerIfNeeded() {
+        try {
+            if (TicketNotificationListener.isEnabled(this)) {
+                NotificationListenerService.requestRebind(new ComponentName(this, TicketNotificationListener.class));
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @Override

@@ -72,6 +72,15 @@ public class TicketNotificationListener extends NotificationListenerService {
     }
 
     @Override
+    public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        try {
+            NotificationListenerService.requestRebind(new ComponentName(this, TicketNotificationListener.class));
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         try {
             if (sbn == null) return;
