@@ -2270,6 +2270,30 @@
             result = { ok: true, result: { delivered: true, text } }
           }
         }
+      } else if (tool === 'android_app_status') {
+        if (!bridge) {
+          result = { ok: false, error: '需要更新 Android App 到 0.3.9 才能查看 App 状态' }
+        } else {
+          try {
+            const version = typeof bridge.getVersionName === 'function' ? String(bridge.getVersionName() || '') : ''
+            const parts = [
+              `Jarvis App：${version || '未知版本'}（网页通道）`,
+              `通知监听（通知使用权）：${typeof bridge.hasNotificationListenerAccess === 'function'
+                ? (bridge.hasNotificationListenerAccess() ? '已开启' : '未开启') : '未知（App 版本过旧）'}`,
+              `系统通知权限：${typeof bridge.hasPermission === 'function'
+                ? (bridge.hasPermission() ? '已开启' : '未开启') : '未知'}`,
+              `短信权限：${typeof bridge.hasSmsPermission === 'function'
+                ? (bridge.hasSmsPermission() ? '已开启' : '未开启') : '未知'}`,
+              `定位权限：${typeof bridge.hasLocationPermission === 'function'
+                ? (bridge.hasLocationPermission() ? '已开启' : '未开启') : '未知'}`,
+              `后台通知服务：${typeof bridge.isServiceRunning === 'function'
+                ? (bridge.isServiceRunning() ? '运行中' : '未运行') : '未知'}`,
+            ]
+            result = { ok: true, result: { delivered: true, text: parts.join('\n') } }
+          } catch (err) {
+            result = { ok: false, error: `读取 App 状态失败：${err?.message || '未知错误'}` }
+          }
+        }
       } else {
         result = { ok: false, error: `不支持的原生工具：${tool}` }
       }

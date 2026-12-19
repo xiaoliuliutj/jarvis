@@ -34,6 +34,7 @@ const SCHEMAS = {
     keyword: z.string().optional().describe('search 专用：号码或正文关键词'),
     id: z.number().optional().describe('read 专用：短信 id（从 list/search 结果获取）'),
   },
+  android_app_status: {},
   android_alarm: {
     action: z.enum([
       'set', 'probe', 'try_component', 'dump_ui', 'inspect_manifest',

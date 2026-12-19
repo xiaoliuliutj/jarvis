@@ -25,7 +25,7 @@ const ALLOWED_PROVIDERS = new Set([
 ])
 
 // 真正接了执行层的 Android 工具；其余保持 available:false。
-const IMPLEMENTED_ANDROID_TOOLS = new Set(['android_notification', 'android_alarm', 'android_location', 'android_sms'])
+const IMPLEMENTED_ANDROID_TOOLS = new Set(['android_notification', 'android_alarm', 'android_location', 'android_sms', 'android_app_status'])
 
 export const BUILTIN_EXTERNAL_TOOLS = [
   {
@@ -107,6 +107,27 @@ export const BUILTIN_EXTERNAL_TOOLS = [
       type: TOOL_PROVIDER.ANDROID_NATIVE,
       server: 'android_native',
       action: 'sms',
+      executor: 'service',
+      fallback: 'web',
+    },
+    configFields: [],
+  },
+  {
+    id: 'android_app_status',
+    name: '手机 App 状态',
+    summary: '查看 Jarvis App 版本与权限状态',
+    description: '读取 Android 手机上 Jarvis App 的版本号、通知监听（通知使用权）、短信/定位权限是否开启、后台通知服务是否运行，用于排查权限与版本问题。需要 Android App 0.3.9+ 在线。',
+    provider: TOOL_PROVIDER.ANDROID_NATIVE,
+    icon: '📱',
+    category: '手机',
+    risk: 'low',
+    tags: ['android', 'status', 'app', '权限'],
+    available: true,
+    enabledByDefault: true,
+    impl: {
+      type: TOOL_PROVIDER.ANDROID_NATIVE,
+      server: 'android_native',
+      action: 'app_status',
       executor: 'service',
       fallback: 'web',
     },

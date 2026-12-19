@@ -724,6 +724,29 @@ public class NotifyService extends Service {
             String body = args == null ? "" : args.optString("body", "");
             ok = sendCustomNotification(this, title, body);
             if (!ok) error = hasPermission(this) ? "通知发送失败" : "通知权限未开启";
+        } else if ("android_app_status".equals(tool)) {
+            try {
+                StringBuilder sb = new StringBuilder();
+                String versionName = "";
+                int versionCode = 0;
+                try {
+                    android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                    versionName = info.versionName == null ? "" : info.versionName;
+                    versionCode = Build.VERSION.SDK_INT >= 28 ? (int) info.getLongVersionCode() : info.versionCode;
+                } catch (Exception ignored) {
+                }
+                sb.append("Jarvis App：").append(versionName).append("（versionCode ").append(versionCode).append("）\n");
+                sb.append("通知监听（通知使用权）：").append(TicketNotificationListener.isEnabled(this) ? "已开启" : "未开启").append("\n");
+                sb.append("系统通知权限：").append(hasPermission(this) ? "已开启" : "未开启").append("\n");
+                sb.append("短信权限：").append(SmsHelper.hasPermission(this) ? "已开启" : "未开启").append("\n");
+                sb.append("定位权限：").append(LocationHelper.hasPermission(this) ? "已开启" : "未开启").append("\n");
+                sb.append("后台通知服务：").append(serviceRunning ? "运行中" : "未运行");
+                resultText = sb.toString();
+                ok = true;
+            } catch (Exception e) {
+                ok = false;
+                error = "读取 App 状态失败";
+            }
         } else if ("android_alarm".equals(tool)) {
             String action = args == null ? "set" : args.optString("action", "set");
             if ("probe".equals(action)) {
