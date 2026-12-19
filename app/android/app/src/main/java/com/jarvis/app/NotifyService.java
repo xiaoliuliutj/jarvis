@@ -77,6 +77,7 @@ public class NotifyService extends Service {
     private volatile boolean running = false;
     private static volatile Socket socket = null;
     private static volatile OutputStream wsOut = null;
+    private static volatile long lastInboundAt = 0;
     private Thread worker = null;
     private SharedPreferences prefs;
 
@@ -487,6 +488,7 @@ public class NotifyService extends Service {
     }
 
     private static void closeSocket() {
+        wsOut = null;
         Socket current = socket;
         socket = null;
         if (current != null) {
@@ -548,6 +550,7 @@ public class NotifyService extends Service {
             if (!status.contains(" 101 ")) {
                 throw new IOException("websocket handshake failed");
             }
+            lastInboundAt = System.currentTimeMillis();
 
             // 连接恢复后先补拉；第一轮只记录游标，不会把全部旧消息弹出来。
             try { syncMissed(true); } catch (Exception ignored) {}
@@ -564,6 +567,7 @@ public class NotifyService extends Service {
                     throw new IOException("websocket idle timeout");
                 }
                 if (b0 < 0) throw new EOFException();
+                lastInboundAt = System.currentTimeMillis();
                 int b1 = in.read();
                 if (b1 < 0) throw new EOFException();
 
@@ -671,6 +675,13 @@ public class NotifyService extends Service {
         }
         synchronized (DEVICE_EVENT_LOCK) {
             if (wsOut == null) return false;
+            // 写成功不等于对面收到：连接可能已经半死（服务端早断了，本端没感知），
+            // 数据写进 TCP 缓冲会被当成发送成功、事件被误删。
+            // 服务端每 25 秒 ping 一次，最近 60 秒内收到过服务端数据才算连接还活着。
+            if (System.currentTimeMillis() - lastInboundAt > 60_000L) {
+                closeSocket();
+                return false;
+            }
             try {
                 SharedPreferences sp = context.getSharedPreferences("jarvis", Context.MODE_PRIVATE);
                 JSONArray queue = new JSONArray(sp.getString("pendingDeviceEvents", "[]"));
