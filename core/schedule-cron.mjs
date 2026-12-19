@@ -10,6 +10,8 @@
  *      第 3 次后 24h 仍无回复 → 按规则视为完成（由 bridge/electron 的
  *      prepareScheduleConfirm 走 markConfirmTimeout）。主人确认完成/取消/改期
  *      都会重建或撤掉这条任务。
+ *      固定时间窗日程（autoComplete=true，如演出/会议/乘车）：这条任务在
+ *      expectedDoneAt（结束时间）触发后直接自动完成（markAutoCompleted），不询问。
  *
  * 本模块只依赖 user-store（crons.json），不 import schedule-store，避免循环依赖；
  * schedule-store 在增删改日程后调用 applyScheduleReminder / applyScheduleConfirm。
@@ -76,6 +78,8 @@ function shiftOutOfQuietHours(ms) {
 /**
  * 首次确认询问时间（毫秒）：
  *   max(预计完成时间, 提醒时间 + 30 分钟冷却)，再避开 23:00–07:00。
+ * 固定时间窗日程（autoComplete=true）不询问：直接在 expectedDoneAt 自动完成，
+ * 不避让安静时段（静默完成，不打扰主人）。
  */
 export function computeFirstConfirmAtMs(schedule) {
   if (!schedule) return null
@@ -86,6 +90,7 @@ export function computeFirstConfirmAtMs(schedule) {
     const est = Number(schedule.estimatedMinutes) > 0 ? Number(schedule.estimatedMinutes) : DEFAULT_ESTIMATED_MINUTES
     expected = start + est * 60_000
   }
+  if (schedule.autoComplete) return expected
   const remindAt = start - (Number(schedule.remindBeforeMinutes) || 0) * 60_000
   const at = Math.max(expected, remindAt + REMINDER_CONFIRM_COOLDOWN_MS)
   return shiftOutOfQuietHours(at)

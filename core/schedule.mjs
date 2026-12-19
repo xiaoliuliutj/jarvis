@@ -4,10 +4,11 @@
  * 日程只管数据（schedules.json / schedule-store.mjs）；增/改/完成/取消日程时，
  * 由 schedule-cron.mjs 在 crons.json 里登记/更新/撤掉两类内部一次性任务：
  *   - schedule_reminder：到点提醒
- *   - schedule_confirm ：到预计完成时间询问是否完成（闭环，最多问 3 次）
+ *   - schedule_confirm ：到预计完成时间询问是否完成（闭环，最多问 3 次）；
+ *     固定时间窗日程（autoComplete=true）则到结束时间直接自动完成，不询问
  * 到点由定时任务引擎（core/cron.mjs）触发，bridge/electron 用本模块现拼 prompt
  * （带上最新的「主人状态」）。完成确认只询问，不自行判断完成；只有主人明确确认
- * 或「问满 3 次后 24 小时无回复 → 按规则视为完成」才会标 done。
+ * 或「问满 3 次后 24 小时无回复 → 按规则视为完成」才会标 done（固定时间窗的自动完成除外）。
  */
 
 import {
@@ -15,6 +16,7 @@ import {
   markReminderSent,
   markConfirmAsked,
   markConfirmTimeout,
+  markAutoCompleted,
   migrateLegacySchedules,
   formatDateTime,
   formatScheduleConfirmTemplate,
@@ -90,6 +92,7 @@ export function buildScheduleConfirmPrompt(principalId, scheduleId, { attempt } 
 /**
  * 定时任务引擎触发确认任务时调用：
  *   - 已完成/已取消/停问 → skip（不发消息）
+ *   - 固定时间窗日程（autoComplete） → auto-done（到结束时间直接自动完成，不发消息）
  *   - 问满 3 次后的超时检查 → timeout（自动按规则视为完成，不发消息）
  *   - 其余 → 记一次询问（写 confirmCount / nextConfirmAt / 下次任务），返回 ask + prompt
  */
@@ -100,6 +103,10 @@ export function prepareScheduleConfirm(principalId, task) {
   if (!current) return { action: 'skip' }
   if (!['pending', 'unconfirmed'].includes(current.status) || current.confirmStoppedAt) {
     return { action: 'skip' }
+  }
+  if (current.autoComplete) {
+    const closed = markAutoCompleted(principalId, scheduleId)
+    return closed ? { action: 'auto-done', schedule: closed } : { action: 'skip' }
   }
   const count = Number(current.confirmCount) || 0
   if (current.status === 'unconfirmed' && count >= MAX_CONFIRM_ASKS) {

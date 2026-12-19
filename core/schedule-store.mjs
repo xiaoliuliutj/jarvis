@@ -15,16 +15,18 @@
  *     confirmCount,         已询问次数（上限 3 次）
  *     lastConfirmAt,        最近一次询问时间
  *     nextConfirmAt,        下次询问/超时检查时间
- *     confirmSource,        '' | 'user' | 'timeout' | 'not-done' | 'legacy'
+ *     confirmSource,        '' | 'user' | 'timeout' | 'auto' | 'not-done' | 'legacy'
  *     confirmStoppedAt,     停止继续询问的时间（次数用尽 / 旧版遗留）
+ *     autoComplete,         固定时间窗日程：true 时到 expectedDoneAt 自动完成，不询问
  *     createdAt, updatedAt
  *   }
  *
  * 状态流转：
  *   pending → (到 expectedDoneAt 询问) → unconfirmed → 用户确认 → done（confirmSource=user）
  *   unconfirmed 按 4h / 12h 间隔再问；第 3 次后 24h 仍无回复 → done（confirmSource=timeout，视为完成）
+ *   固定时间窗（autoComplete=true）→ 到 expectedDoneAt 直接 done（confirmSource=auto，不询问）
  *   用户明确说没做且次数用尽 → 停在 unconfirmed 且停止询问（confirmSource=not-done）
- *   模型自己猜测完成不算数，只有用户确认（或上述超时规则）才标 done。
+ *   非固定时间窗的日程：模型自己猜测完成不算数，只有用户确认（或上述超时规则）才标 done。
  *
  * 这里只放「活着的日程」（提醒/确认任务只看这里）；终态日程在上下文压缩时
  * 由 core/schedule-memory.mjs 移进长期记忆「日程」区（超限再进日程历史）。
@@ -70,6 +72,7 @@ function normalizeSchedule(item) {
     nextConfirmAt: item.nextConfirmAt || null,
     confirmSource: typeof item.confirmSource === 'string' ? item.confirmSource : '',
     confirmStoppedAt: item.confirmStoppedAt || null,
+    autoComplete: !!item.autoComplete,
   }
 }
 
@@ -259,6 +262,7 @@ export function addSchedule(principalId, input) {
     nextConfirmAt: null,
     confirmSource: '',
     confirmStoppedAt: null,
+    autoComplete: !!input.autoComplete,
     createdAt: now,
     updatedAt: now,
   }
@@ -299,6 +303,10 @@ export function updateSchedule(principalId, id, updates) {
 
   let timingChanged = startChanged
   if (updates.estimatedMinutes !== undefined || updates.expectedDoneAt !== undefined) timingChanged = true
+  if (updates.autoComplete !== undefined && !!updates.autoComplete !== !!schedule.autoComplete) {
+    schedule.autoComplete = !!updates.autoComplete
+    timingChanged = true
+  }
   if (timingChanged) {
     let est = updates.estimatedMinutes !== undefined
       ? normalizeEstimatedMinutes(updates.estimatedMinutes)
@@ -473,6 +481,28 @@ export function markConfirmTimeout(principalId, id, now = Date.now()) {
   return schedule
 }
 
+/**
+ * 固定时间窗日程（autoComplete=true）到结束时间 → 直接自动完成（confirmSource='auto'），不发询问。
+ */
+export function markAutoCompleted(principalId, id, now = Date.now()) {
+  const schedules = readSchedules(principalId)
+  const schedule = schedules.find(item => item.id === id)
+  if (!schedule) return null
+  if (!['pending', 'unconfirmed'].includes(schedule.status)) return null
+  if (!schedule.autoComplete) return null
+  const iso = new Date(now).toISOString()
+  schedule.status = 'done'
+  schedule.doneAt = iso
+  schedule.confirmSource = 'auto'
+  schedule.nextConfirmAt = null
+  schedule.confirmStoppedAt = null
+  schedule.updatedAt = iso
+  if (!schedule.outcome) schedule.outcome = '固定时间窗日程，到结束时间自动完成'
+  writeSchedules(principalId, schedules)
+  try { applyScheduleConfirm(principalId, schedule, now) } catch (err) { console.error('[schedule] 撤销确认任务失败:', err?.message || err) }
+  return schedule
+}
+
 export function formatDateTime(iso) {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
@@ -502,7 +532,10 @@ export function formatAdvance(minutes = 0) {
 export function formatScheduleLine(item, index = 0) {
   let status
   if (item.status === 'done') {
-    status = `已完成${item.doneAt ? `（${formatDateTime(item.doneAt)}）` : ''}${item.confirmSource === 'timeout' ? '｜按规则视为完成' : ''}`
+    const sourceNote = item.confirmSource === 'timeout'
+      ? '｜按规则视为完成'
+      : (item.confirmSource === 'auto' ? '｜固定时间窗，到点自动完成' : '')
+    status = `已完成${item.doneAt ? `（${formatDateTime(item.doneAt)}）` : ''}${sourceNote}`
   } else if (item.status === 'cancelled') {
     status = '已取消'
   } else if (item.status === 'unconfirmed') {
@@ -518,7 +551,7 @@ export function formatScheduleLine(item, index = 0) {
     ? `｜优先级：${item.priority === 'high' ? '高' : '低'}`
     : ''
   const expectLine = item.expectedDoneAt
-    ? `\n   预计完成：${formatDateTime(item.expectedDoneAt)}${item.estimatedMinutes ? `（预计耗时 ${item.estimatedMinutes} 分钟）` : ''}`
+    ? `\n   预计完成：${formatDateTime(item.expectedDoneAt)}${item.autoComplete ? '（固定时间窗，到点自动完成）' : (item.estimatedMinutes ? `（预计耗时 ${item.estimatedMinutes} 分钟）` : '')}`
     : ''
   const notes = item.notes ? `\n   ${item.notes}` : ''
   const outcome = item.outcome ? `\n   结果：${item.outcome}` : ''

@@ -32,7 +32,7 @@ function fail(err) {
 
 server.tool(
   'schedule__add',
-  '为当前用户添加日程，并设置提前提醒和完成确认。startAt 用本地时间，例如 2026-11-20 15:00；remindBeforeMinutes 是提前多少分钟，0 表示准时。创建时必须按内容预估预计耗时 estimatedMinutes（如回复邮件 15、投论文 60、改论文 180、通勤按到达时长）；火车到站/航班落地/面试结束/体检结束等硬节点可以直接传 expectedDoneAt。实在估不出来才用 60 分钟兜底，不要不看内容就填固定值。',
+  '为当前用户添加日程，并设置提前提醒和完成确认。startAt 用本地时间，例如 2026-11-20 15:00；remindBeforeMinutes 是提前多少分钟，0 表示准时。创建时必须按内容预估预计耗时 estimatedMinutes（如回复邮件 15、投论文 60、改论文 180、通勤按到达时长）；火车到站/航班落地/面试结束/体检结束等硬节点可以直接传 expectedDoneAt。固定时间窗事件（固定开始+固定结束：演出/会议/面试/乘车/航班/体检等）传 expectedDoneAt=结束时间并设 autoComplete=true，到结束时间自动完成、不再询问是否完成；自己的任务类（改论文/改简历等没有硬时间）不要设 autoComplete，用 estimatedMinutes，到预计完成时间后会偶尔询问是否完成。实在估不出来才用 60 分钟兜底，不要不看内容就填固定值。',
   {
     title: z.string().min(1).describe('日程标题'),
     startAt: z.string().describe('日程时间，本地时间字符串或 ISO 8601，例如 2026-11-20 15:00'),
@@ -40,15 +40,16 @@ server.tool(
     notes: z.string().optional().describe('备注'),
     priority: z.enum(['low', 'normal', 'high']).optional().describe('优先级，默认 normal'),
     estimatedMinutes: z.number().int().min(1).max(43200).optional().describe('预计需要多少分钟完成（按任务内容估，不填固定值；实在估不出来才用 60 兜底）'),
-    expectedDoneAt: z.string().optional().describe('预计完成时间（本地时间或 ISO 8601）；知道确切完成时刻（火车到站/航班落地/面试结束）时直接传，优先于 estimatedMinutes'),
+    expectedDoneAt: z.string().optional().describe('预计完成时间（本地时间或 ISO 8601）；知道确切完成时刻（火车到站/航班落地/面试结束/演出结束）时直接传，优先于 estimatedMinutes'),
+    autoComplete: z.boolean().optional().describe('固定时间窗事件自动完成：固定开始+固定结束（演出/会议/面试/乘车/航班/体检等）时传 true，同时传 expectedDoneAt=结束时间；到结束时间自动标记完成，不再询问是否完成。自己的任务类不要传'),
   },
-  async ({ title, startAt, remindBeforeMinutes = 0, notes, priority = 'normal', estimatedMinutes, expectedDoneAt }) => {
+  async ({ title, startAt, remindBeforeMinutes = 0, notes, priority = 'normal', estimatedMinutes, expectedDoneAt, autoComplete }) => {
     try {
-      const item = addSchedule(principalId, { title, startAt, remindBeforeMinutes, notes, priority, estimatedMinutes, expectedDoneAt })
+      const item = addSchedule(principalId, { title, startAt, remindBeforeMinutes, notes, priority, estimatedMinutes, expectedDoneAt, autoComplete })
       return {
         content: [{
           type: 'text',
-          text: `✅ 已添加日程：${item.title}\n时间：${formatDateTime(item.startAt)}\n提醒：${formatAdvance(item.remindBeforeMinutes)}\n预计完成：${formatDateTime(item.expectedDoneAt)}${item.estimatedMinutes ? `（预计耗时 ${item.estimatedMinutes} 分钟）` : ''}\nid: ${item.id}`,
+          text: `✅ 已添加日程：${item.title}\n时间：${formatDateTime(item.startAt)}\n提醒：${formatAdvance(item.remindBeforeMinutes)}\n预计完成：${formatDateTime(item.expectedDoneAt)}${item.autoComplete ? '（固定时间窗，到点自动完成）' : (item.estimatedMinutes ? `（预计耗时 ${item.estimatedMinutes} 分钟）` : '')}\nid: ${item.id}`,
         }],
       }
     } catch (err) {
@@ -95,6 +96,7 @@ server.tool(
     priority: z.enum(['low', 'normal', 'high']).optional().describe('优先级，默认 normal'),
     estimatedMinutes: z.number().int().min(1).max(43200).optional().describe('重新预估耗时（分钟）'),
     expectedDoneAt: z.string().optional().describe('重新指定预计完成时间（本地时间或 ISO 8601）'),
+    autoComplete: z.boolean().optional().describe('固定时间窗自动完成：true=到结束时间自动完成不询问（需同时有 expectedDoneAt=结束时间）；false=恢复普通完成确认'),
     confirmReply: z.enum(['done', 'not_done']).optional().describe('主人对完成确认询问的回答：done=确认完成，not_done=明确说没做完'),
   },
   async ({ id, ...updates } = {}) => {

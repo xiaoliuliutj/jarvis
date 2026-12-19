@@ -1207,6 +1207,7 @@ function buildServer() {
         priority: b.priority,
         estimatedMinutes: b.estimatedMinutes,
         expectedDoneAt: b.expectedDoneAt,
+        autoComplete: b.autoComplete,
         source: 'app',
       })
       res.json({ ok: true, schedule: item })
@@ -1220,7 +1221,7 @@ function buildServer() {
       const { principal } = appPrincipalFor(req)
       const b = req.body || {}
       const updates = {}
-      for (const k of ['title', 'startAt', 'remindBeforeMinutes', 'notes', 'priority', 'status', 'outcome', 'estimatedMinutes', 'expectedDoneAt', 'confirmReply']) {
+      for (const k of ['title', 'startAt', 'remindBeforeMinutes', 'notes', 'priority', 'status', 'outcome', 'estimatedMinutes', 'expectedDoneAt', 'autoComplete', 'confirmReply']) {
         if (b[k] !== undefined) updates[k] = b[k]
       }
       const item = updateSchedule(principal.id, req.params.id, updates)
