@@ -10,8 +10,8 @@ android {
         applicationId = "com.jarvis.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 35
-        versionName = "0.5.2"
+        versionCode = 36
+        versionName = "0.5.3"
     }
 
     buildTypes {

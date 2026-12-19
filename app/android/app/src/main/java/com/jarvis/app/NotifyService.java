@@ -14,6 +14,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
@@ -658,6 +659,16 @@ public class NotifyService extends Service {
 
     /** 把队列里的手机端事件通过当前 WebSocket 发给 Bridge；没连着就留着等下次重连再发。 */
     public static boolean flushPendingDeviceEvents(Context context) {
+        // 通知监听/短信广播/看门狗都在主线程回调：主线程不能做 socket 写，
+        // 直接写会抛 NetworkOnMainThreadException，被 sendJson 吞掉表现成「发送失败」。
+        // 主线程调用一律切到后台线程再发。
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            final Context app = context.getApplicationContext();
+            Thread t = new Thread(() -> flushPendingDeviceEvents(app), "jarvis-device-event-flush");
+            t.setDaemon(true);
+            t.start();
+            return false;
+        }
         synchronized (DEVICE_EVENT_LOCK) {
             if (wsOut == null) return false;
             try {
