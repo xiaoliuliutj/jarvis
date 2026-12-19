@@ -6,6 +6,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -15,6 +16,7 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.service.notification.NotificationListenerService;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -293,6 +295,13 @@ public class NotifyService extends Service {
 
         scheduleWatchdog();
         startWorker();
+        // 看门狗拉起服务时，如果通知监听已授权但没真正连上（升级/被系统解绑），主动请求重绑
+        try {
+            if (TicketNotificationListener.isEnabled(this) && !TicketNotificationListener.isConnected()) {
+                NotificationListenerService.requestRebind(new ComponentName(this, TicketNotificationListener.class));
+            }
+        } catch (Exception ignored) {
+        }
         return START_STICKY;
     }
 
@@ -741,7 +750,8 @@ public class NotifyService extends Service {
                 sb.append("短信权限：").append(SmsHelper.hasPermission(this) ? "已开启" : "未开启").append("\n");
                 sb.append("短信到达推送：").append(checkSelfPermission(android.Manifest.permission.RECEIVE_SMS) == android.content.pm.PackageManager.PERMISSION_GRANTED ? "已开启" : "未开启").append("\n");
                 sb.append("定位权限：").append(LocationHelper.hasPermission(this) ? "已开启" : "未开启").append("\n");
-                sb.append("后台通知服务：").append(serviceRunning ? "运行中" : "未运行");
+                sb.append("后台通知服务：").append(serviceRunning ? "运行中" : "未运行").append("\n");
+                sb.append(TicketNotificationListener.getDebugSummary(this));
                 resultText = sb.toString();
                 ok = true;
             } catch (Exception e) {
