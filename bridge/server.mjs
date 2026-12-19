@@ -556,12 +556,13 @@ const cron = startCronManager({
   },
 })
 
-// ── 手机通知事件（票务通知 → 自动同步行程） ─────────────────────────────────
-// 手机端 NotificationListenerService 读到 12306 等票务通知后，经 App WebSocket
-// 发来 device_event；这里走和定时任务相同的 runTurn 流程：更新行程规划、建提醒、告知主人。
+// ── 手机通知事件（票务通知 → 自动同步行程 / 邮件通知 → 触发邮件监控） ──────
+// 手机端 NotificationListenerService 读到 12306 票务通知 / 邮箱 App 新邮件通知后，
+// 经 App WebSocket 发来 device_event；这里走和定时任务相同的 runTurn 流程处理。
 
 const recentDeviceEvents = new Set()
 const DEVICE_EVENT_DEDUPE_LIMIT = 200
+const DEVICE_EVENT_KINDS = new Set(['ticket_notification', 'email_notification'])
 
 function buildTicketNotificationPrompt(event) {
   const appName = event.app || event.package || '手机应用'
@@ -581,8 +582,28 @@ function buildTicketNotificationPrompt(event) {
   ].join('\n')
 }
 
+function buildEmailNotificationPrompt(event) {
+  const appName = event.app || event.package || '邮箱 App'
+  let when = ''
+  try { when = new Date(event.at || Date.now()).toLocaleString('zh-CN', { hour12: false }) } catch {}
+  const raw = [event.title, event.text].filter(Boolean).join('\n').trim()
+  return [
+    '【邮件通知推送｜新邮件自动检查】',
+    `手机邮箱 App「${appName}」在 ${when} 弹了新邮件通知，原文如下：`,
+    '"""',
+    raw,
+    '"""',
+    '请按 workspace/email-rules.md 的规则处理邮箱新邮件：',
+    '1. 读取 workspace/email-watch-state.json 的 lastProcessedUid；用 email 工具（action=list, limit=20）列出 INBOX 最近邮件，对本轮新邮件（uid > lastProcessedUid）逐封 action=read 读正文并按规则分类。',
+    '2. 广告/推销/系统通知 → 静默跳过；事务性/需要行动的 → 发简洁的猫娘风格提醒并问要不要建日程（有明确时间地点给出建议时间）；不确定的先问主人并问这类邮件以后怎么处理。',
+    '3. 处理完把 email-watch-state.json 的 lastProcessedUid 更新为本批最大 uid（包括跳过的），updatedAt 写当前时间。',
+    '4. 需要提醒就正常输出提醒文案；不需要提醒就只输出 [SILENT]（不要输出任何其他文字）。',
+    '5. 创建外出日程前先读 workspace/schedule-reminder-rules.md，用 amap 算行程并按规则建出发前提醒（固定时间窗事件用 expectedDoneAt + autoComplete=true）。',
+  ].join('\n')
+}
+
 function handleDeviceEvent({ principalId, deviceId, event }) {
-  if (!event || event.kind !== 'ticket_notification') return
+  if (!event || !DEVICE_EVENT_KINDS.has(event.kind)) return
   const raw = [event.title, event.text].filter(Boolean).join('\n').trim()
   if (!raw) return
   const key = event.id || `${event.kind}|${event.at}|${raw}`
@@ -593,13 +614,17 @@ function handleDeviceEvent({ principalId, deviceId, event }) {
   }
   const principal = getPrincipal(principalId)
   if (!principal) return
+  const isEmail = event.kind === 'email_notification'
+  const taskLabel = isEmail ? '邮件推送' : '票务通知'
+  const taskId = isEmail ? 'device-email' : 'device-ticket'
+  const prompt = isEmail ? buildEmailNotificationPrompt(event) : buildTicketNotificationPrompt(event)
   logInfo('device_event.handle', '', {
     principalId,
     deviceId: deviceId || '',
+    kind: event.kind,
     app: event.app || '',
     eventId: event.id || '',
   })
-  const prompt = buildTicketNotificationPrompt(event)
   scheduler.enqueue(principal.id, async () => {
     changePendingTurns(principal.id, 1)
     try {
@@ -607,17 +632,22 @@ function handleDeviceEvent({ principalId, deviceId, event }) {
         principalId: principal.id,
         prompt,
         source: 'cron',
-        taskLabel: '票务通知',
+        taskLabel,
         cronTag: false,
-        cronMeta: { taskId: 'device-ticket', summary: '票务通知', request: raw },
+        cronMeta: { taskId, summary: taskLabel, request: raw },
         emit: (ev) => broadcast({
           ...ev,
           sourceType: getPrimaryAccount(principal)?.sourceType,
           displayName: principal.displayName,
         }),
       })
-      if (result?.isError || !result?.text) {
+      if (result?.isError) {
         logWarn('device_event.turn_failed', result?.error || '', { principalId, eventId: event.id || '' })
+        return
+      }
+      // [SILENT] 回合 text 已被 runTurn 清空：不打扰主人
+      if (!result?.text) {
+        logInfo('device_event.silent', '', { principalId, taskId })
         return
       }
       const account = await sendToPrincipal(principal, result.text, { tag: '', cronSummary: '' })
@@ -626,7 +656,7 @@ function handleDeviceEvent({ principalId, deviceId, event }) {
         return
       }
       await deliverOutbox(principal.id, account.sourceType, account.accountId, account.externalUserId)
-      broadcast({ type: 'cron_result', principalId: principal.id, taskId: 'device-ticket', text: result.text, sessionId: result.sessionId })
+      broadcast({ type: 'cron_result', principalId: principal.id, taskId, text: result.text, sessionId: result.sessionId })
     } finally {
       const left = changePendingTurns(principal.id, -1)
       notifyAppStatus(principal.id, left ? { state: 'queued', pending: left } : { state: 'done' })

@@ -22,8 +22,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 票务通知监听：读取 12306 等 App 的出票/购票通知，通过 NotifyService 的 WebSocket
- * 以 device_event 转发给 Bridge，由 Jarvis 自动更新行程规划并建提醒。
+ * 票务/邮件通知监听：读取 12306 等 App 的出票/购票通知、邮箱 App 的新邮件通知，
+ * 通过 NotifyService 的 WebSocket 以 device_event 转发给 Bridge：
+ * 票务 → 自动更新行程规划并建提醒；邮件 → 触发邮件监控流程（拉取正文按规则分类）。
  *
  * 只监听票务相关 App + 含关键词的通知；不保留与票务无关的通知内容。
  * 需要用户在系统设置里开启「通知使用权」（一次性授权）。
@@ -40,6 +41,17 @@ public class TicketNotificationListener extends NotificationListenerService {
         APP_LABELS.put("com.taobao.trip", "飞猪");
         APP_LABELS.put("com.Qunar", "去哪儿");
         APP_LABELS.put("com.yipiao", "智行");
+    }
+
+    /** 邮箱类 App：任何新邮件通知都转发给 Bridge 触发邮件检查（不要求关键词）。 */
+    private static final Map<String, String> MAIL_APP_LABELS = new HashMap<>();
+    static {
+        MAIL_APP_LABELS.put("com.netease.mail", "网易邮箱大师");
+        MAIL_APP_LABELS.put("com.tencent.androidqqmail", "QQ邮箱");
+        MAIL_APP_LABELS.put("com.android.email", "系统邮箱");
+        MAIL_APP_LABELS.put("com.coloros.email", "OPPO 邮件");
+        MAIL_APP_LABELS.put("com.microsoft.office.outlook", "Outlook");
+        MAIL_APP_LABELS.put("com.google.android.gm", "Gmail");
     }
 
     private static final String[] KEYWORDS_12306 = {
@@ -64,20 +76,22 @@ public class TicketNotificationListener extends NotificationListenerService {
         try {
             if (sbn == null) return;
             String pkg = sbn.getPackageName();
-            String appName = APP_LABELS.get(pkg);
-            if (appName == null) return;
+            String ticketApp = APP_LABELS.get(pkg);
+            String mailApp = MAIL_APP_LABELS.get(pkg);
+            if (ticketApp == null && mailApp == null) return;
 
             Notification n = sbn.getNotification();
             if (n == null || n.extras == null) return;
-            // 跳过常驻通知（抢票进度条之类会频繁刷新）和分组汇总
+            // 跳过常驻通知（抢票进度条之类会频繁刷新）
             if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) return;
-            if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
+            // 票务只认单条通知；邮件 App 的汇总通知（「N 封新邮件」）也算新邮件触发
+            if (mailApp == null && (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
 
             String title = charSeqText(n.extras.getCharSequence(Notification.EXTRA_TITLE));
             String body = extractBody(n.extras);
             String full = (title + "\n" + body).trim();
             if (full.isEmpty()) return;
-            if (!looksLikeTicket(pkg, full)) return;
+            if (mailApp == null && !looksLikeTicket(pkg, full)) return;
 
             String signature = signatureOf(pkg, full);
             if (isDuplicate(this, signature)) return;
@@ -85,9 +99,9 @@ public class TicketNotificationListener extends NotificationListenerService {
             long now = System.currentTimeMillis();
             JSONObject event = new JSONObject();
             event.put("id", "evt_" + now + "_" + signature.substring(0, 8));
-            event.put("kind", "ticket_notification");
+            event.put("kind", mailApp != null ? "email_notification" : "ticket_notification");
             event.put("package", pkg);
-            event.put("app", appName);
+            event.put("app", mailApp != null ? mailApp : ticketApp);
             event.put("title", title.length() > 120 ? title.substring(0, 120) : title);
             event.put("text", body.isEmpty() ? title : body);
             event.put("at", now);
