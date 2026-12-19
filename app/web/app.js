@@ -94,6 +94,7 @@
     contextPopover: $('contextPopover'),
     views: {
       chat: $('view-chat'),
+      apps: $('view-apps'),
       tools: $('view-tools'),
       usage: $('view-usage'),
       tasks: $('view-tasks'),
@@ -141,6 +142,7 @@
     minimizedCount: $('minimizedCount'),
     minimizedChevron: $('minimizedChevron'),
     minimizedList: $('minimizedList'),
+    toolsBackBtn: $('toolsBackBtn'),
     toolCount: $('toolCount'),
     toolSearch: $('toolSearch'),
     toolScope: $('toolScope'),
@@ -163,6 +165,8 @@
     usagePriceSave: $('usagePriceSave'),
     usagePriceStatus: $('usagePriceStatus'),
     taskRefreshBtn: $('taskRefreshBtn'),
+    tasksBackBtn: $('tasksBackBtn'),
+    appGrid: $('appGrid'),
     taskSummary: $('taskSummary'),
     taskTabs: $('taskTabs'),
     schedulePane: $('schedulePane'),
@@ -182,6 +186,7 @@
     ledgerBudget: $('ledgerBudget'),
     ledgerCats: $('ledgerCats'),
     ledgerEntries: $('ledgerEntries'),
+    ledgerBackBtn: $('ledgerBackBtn'),
     scheduleModal: $('scheduleModal'),
     scheduleModalTitle: $('scheduleModalTitle'),
     scheduleModalClose: $('scheduleModalClose'),
@@ -238,6 +243,7 @@
     personaMoreSettings: $('personaMoreSettings'),
     personaReset: $('personaReset'),
     personaSave: $('personaSave'),
+    openToolsBtn: $('openToolsBtn'),
     settingsStatus: $('settingsStatus'),
     settingsUrl: $('settingsUrl'),
     settingsNickname: $('settingsNickname'),
@@ -3158,14 +3164,18 @@
 
   // ── tabs ────────────────────────────────────────────────────────────────
 
+  // 子页面归属哪个底部导航（应用里的「任务」「账本」高亮「应用」；工具从设置进入高亮「设置」）
+  const NAV_PARENT = { tasks: 'apps', ledger: 'apps', tools: 'settings' }
+
   function showTab(name) {
     if (!el.views[name]) return
     state.tab = name
+    const navName = NAV_PARENT[name] || name
     for (const key of Object.keys(el.views)) {
       el.views[key].classList.toggle('hidden', key !== name)
     }
     for (const btn of el.navButtons) {
-      btn.classList.toggle('active', btn.dataset.tab === name)
+      btn.classList.toggle('active', btn.dataset.tab === navName)
     }
     if (name === 'chat') {
       scrollToBottom()
@@ -3183,6 +3193,18 @@
   for (const btn of el.navButtons) {
     btn.addEventListener('click', () => showTab(btn.dataset.tab))
   }
+
+  // 应用列表：点开子应用；子应用/工具页左上角返回
+  if (el.appGrid) {
+    el.appGrid.addEventListener('click', (e) => {
+      const tile = e.target.closest && e.target.closest('[data-open-app]')
+      if (tile) showTab(tile.dataset.openApp)
+    })
+  }
+  if (el.tasksBackBtn) el.tasksBackBtn.addEventListener('click', () => showTab('apps'))
+  if (el.ledgerBackBtn) el.ledgerBackBtn.addEventListener('click', () => showTab('apps'))
+  if (el.toolsBackBtn) el.toolsBackBtn.addEventListener('click', () => showTab('settings'))
+  if (el.openToolsBtn) el.openToolsBtn.addEventListener('click', () => showTab('tools'))
 
   // ── chat ────────────────────────────────────────────────────────────────
 

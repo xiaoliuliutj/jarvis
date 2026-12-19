@@ -267,7 +267,7 @@ body { overflow: hidden; }
 
 .view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .view.hidden { display: none; }
-#view-tools, #view-usage, #view-tasks, #view-ledger, #view-settings {
+#view-tools, #view-usage, #view-tasks, #view-ledger, #view-apps, #view-settings {
   overflow-y: auto;
   padding: 12px 12px calc(18px + env(safe-area-inset-bottom));
 }
@@ -2063,3 +2063,54 @@ body.viewer-open { overflow: hidden; }
 .ledger-entry-amount { flex: 0 0 auto; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .ledger-entry-amount.expense { color: var(--text); }
 .ledger-entry-amount.income { color: var(--amber); }
+
+/* ── apps launcher + back buttons ─────────────────────────────────────── */
+
+.page-head-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.back-btn {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0 2px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--green);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.back-btn:active { background: #f1eee4; }
+.app-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 2px 2px 8px; }
+.app-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 6px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  font-family: inherit;
+  color: var(--text);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.app-tile:active { background: #f1eee4; }
+.app-tile-icon {
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: var(--green);
+  color: #f2efe4;
+}
+.app-tile-icon svg { width: 24px; height: 24px; }
+.app-tile-label { font-size: 13px; font-weight: 600; }
+.app-tile-sub { font-size: 10.5px; color: var(--muted); text-align: center; line-height: 1.3; }
