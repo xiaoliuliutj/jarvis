@@ -65,6 +65,7 @@ const QUEUE_LIMIT = 50
 let server = null
 let wss = null
 let onMessageCb = null
+let deviceEventCb = null
 let cfg = {}
 const clients = new Map()      // clientId -> Set<WebSocket>
 const deviceClients = new Map() // deviceId -> 最近一个 clientId
@@ -423,6 +424,41 @@ function handleNativeToolResult(ws, msg = {}) {
     result: msg.result ?? null,
     error: msg.error ? String(msg.error) : null,
   })
+}
+
+/**
+ * 手机端主动上报的事件（device_event）：目前用于票务通知监听
+ * （TicketNotificationListener 读到 12306 出票通知后经 WebSocket 发来）。
+ * adapter 只负责鉴权/整理字段，具体处理交给 server.mjs 注册的回调。
+ */
+export function setDeviceEventHandler(fn) {
+  deviceEventCb = typeof fn === 'function' ? fn : null
+}
+
+function handleDeviceEvent(ws, msg = {}) {
+  const kind = String(msg.kind || '')
+  if (!kind || !ws?.principalId) return
+  const event = {
+    id: String(msg.id || ''),
+    kind,
+    package: String(msg.package || ''),
+    app: String(msg.app || ''),
+    title: String(msg.title || '').slice(0, 200),
+    text: String(msg.text || '').slice(0, 2000),
+    at: Number(msg.at) || Date.now(),
+  }
+  logInfo('app.device_event', '', {
+    principalId: ws.principalId,
+    deviceId: ws.deviceId || '',
+    kind,
+    app: event.app,
+    eventId: event.id,
+  })
+  try {
+    deviceEventCb?.({ principalId: ws.principalId, deviceId: ws.deviceId || '', event })
+  } catch (err) {
+    logError('app.device_event.handler_failed', err?.message || String(err))
+  }
 }
 
 /** 把 outbox 文件复制到 App 暂存区：Bridge 发送后会立刻把原文件移入 sent/ */
@@ -1686,6 +1722,7 @@ function setupWs(httpServer) {
         const msg = JSON.parse(String(raw))
         if (msg?.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }))
         else if (msg?.type === 'native_tool_result') handleNativeToolResult(ws, msg)
+        else if (msg?.type === 'device_event') handleDeviceEvent(ws, msg)
       } catch {}
     })
 
@@ -1904,4 +1941,5 @@ export function stop() {
   try { server?.close() } catch {}
   server = null
   onMessageCb = null
+  deviceEventCb = null
 }

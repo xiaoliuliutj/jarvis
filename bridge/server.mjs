@@ -98,6 +98,9 @@ wss.on('connection', (ws) => {
 
 const adapters = await loadAdapters()
 
+// 手机端上报的事件（票务通知监听 → 自动同步行程），处理函数定义在下方。
+adapters.app?.setDeviceEventHandler?.((payload) => handleDeviceEvent(payload))
+
 // 每个 principal 正在处理/排队的回合数：用于 App 的持续运行状态。
 const pendingTurns = new Map()
 
@@ -552,6 +555,86 @@ const cron = startCronManager({
     broadcast({ type: 'cron_result', principalId: principal.id, taskId: task.id, text: replyText, sessionId: result.sessionId })
   },
 })
+
+// ── 手机通知事件（票务通知 → 自动同步行程） ─────────────────────────────────
+// 手机端 NotificationListenerService 读到 12306 等票务通知后，经 App WebSocket
+// 发来 device_event；这里走和定时任务相同的 runTurn 流程：更新行程规划、建提醒、告知主人。
+
+const recentDeviceEvents = new Set()
+const DEVICE_EVENT_DEDUPE_LIMIT = 200
+
+function buildTicketNotificationPrompt(event) {
+  const appName = event.app || event.package || '手机应用'
+  let when = ''
+  try { when = new Date(event.at || Date.now()).toLocaleString('zh-CN', { hour12: false }) } catch {}
+  const raw = [event.title, event.text].filter(Boolean).join('\n').trim()
+  return [
+    '【手机通知监听｜票务行程自动同步】',
+    `手机在 ${when} 收到一条来自「${appName}」的票务通知，原文如下：`,
+    '"""',
+    raw,
+    '"""',
+    '请按行程管理规则自动处理：',
+    '1. 通知里有明确的车次/航班号、日期、出发到达时间等完整出票信息时：把已确认的信息更新到 workspace/行程规划.md 的「近期行程」（标注已购票），并按 workspace/schedule-reminder-rules.md 用 amap 算好出发时间与路程，用 schedule 工具创建「出发前约1小时提醒」和「出发时刻」两段日程（赶火车至少提前30分钟到站、赶飞机至少提前1.5小时到机场；大型出行再加一条提前一天准备物品的提醒）；',
+    '2. 信息不完整或不确定时不要猜车次，只简短告诉主人收到了什么、还缺什么；',
+    '3. 最后用符合人设的语气简短告诉主人处理结果（1-3句）。',
+  ].join('\n')
+}
+
+function handleDeviceEvent({ principalId, deviceId, event }) {
+  if (!event || event.kind !== 'ticket_notification') return
+  const raw = [event.title, event.text].filter(Boolean).join('\n').trim()
+  if (!raw) return
+  const key = event.id || `${event.kind}|${event.at}|${raw}`
+  if (recentDeviceEvents.has(key)) return
+  recentDeviceEvents.add(key)
+  if (recentDeviceEvents.size > DEVICE_EVENT_DEDUPE_LIMIT) {
+    recentDeviceEvents.delete(recentDeviceEvents.values().next().value)
+  }
+  const principal = getPrincipal(principalId)
+  if (!principal) return
+  logInfo('device_event.handle', '', {
+    principalId,
+    deviceId: deviceId || '',
+    app: event.app || '',
+    eventId: event.id || '',
+  })
+  const prompt = buildTicketNotificationPrompt(event)
+  scheduler.enqueue(principal.id, async () => {
+    changePendingTurns(principal.id, 1)
+    try {
+      const result = await runTurn({
+        principalId: principal.id,
+        prompt,
+        source: 'cron',
+        taskLabel: '票务通知',
+        cronTag: false,
+        cronMeta: { taskId: 'device-ticket', summary: '票务通知', request: raw },
+        emit: (ev) => broadcast({
+          ...ev,
+          sourceType: getPrimaryAccount(principal)?.sourceType,
+          displayName: principal.displayName,
+        }),
+      })
+      if (result?.isError || !result?.text) {
+        logWarn('device_event.turn_failed', result?.error || '', { principalId, eventId: event.id || '' })
+        return
+      }
+      const account = await sendToPrincipal(principal, result.text, { tag: '', cronSummary: '' })
+      if (!account) {
+        logWarn('device_event.no-account', '', { principalId })
+        return
+      }
+      await deliverOutbox(principal.id, account.sourceType, account.accountId, account.externalUserId)
+      broadcast({ type: 'cron_result', principalId: principal.id, taskId: 'device-ticket', text: result.text, sessionId: result.sessionId })
+    } finally {
+      const left = changePendingTurns(principal.id, -1)
+      notifyAppStatus(principal.id, left ? { state: 'queued', pending: left } : { state: 'done' })
+    }
+  }).catch(err => {
+    logError('device_event.fail', err?.message || String(err), { principalId })
+  })
+}
 
 // 启动对账：把现有 pending 日程的提醒同步成定时任务（幂等，缺的补上、孤儿清掉）
 for (const p of listPrincipals()) {

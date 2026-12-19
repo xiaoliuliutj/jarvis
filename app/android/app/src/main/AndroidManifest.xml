@@ -76,6 +76,18 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <!-- 票务通知监听：读取 12306 等 App 的出票通知并自动同步行程（需用户授予「通知使用权」） -->
+        <service
+            android:name=".TicketNotificationListener"
+            android:enabled="true"
+            android:exported="true"
+            android:label="Jarvis 票务通知监听"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"

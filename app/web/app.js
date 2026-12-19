@@ -250,10 +250,12 @@
     notifyTestBtn: $('notifyTestBtn'),
     batteryStatus: $('batteryStatus'),
     exactAlarmStatus: $('exactAlarmStatus'),
+    listenerStatus: $('listenerStatus'),
     openBatteryBtn: $('openBatteryBtn'),
     openStartupBtn: $('openStartupBtn'),
     openNotifySettingsBtn: $('openNotifySettingsBtn'),
     openExactAlarmBtn: $('openExactAlarmBtn'),
+    openListenerSettingsBtn: $('openListenerSettingsBtn'),
     openAppSettingsBtn: $('openAppSettingsBtn'),
     testModeToggle: $('testModeToggle'),
     updateSection: $('updateSection'),
@@ -1380,6 +1382,15 @@
           : '—'
       } catch {
         el.exactAlarmStatus.textContent = '—'
+      }
+    }
+    if (el.listenerStatus) {
+      try {
+        el.listenerStatus.textContent = typeof bridge.hasNotificationListenerAccess === 'function'
+          ? (bridge.hasNotificationListenerAccess() ? '已开启' : '未开启')
+          : '—'
+      } catch {
+        el.listenerStatus.textContent = '—'
       }
     }
   }
@@ -6156,6 +6167,9 @@
   if (el.openExactAlarmBtn) {
     el.openExactAlarmBtn.addEventListener('click', () => openNativeSettings('openExactAlarmSettings'))
   }
+  if (el.openListenerSettingsBtn) {
+    el.openListenerSettingsBtn.addEventListener('click', () => openNativeSettings('openNotificationListenerSettings'))
+  }
   if (el.openAppSettingsBtn) {
     el.openAppSettingsBtn.addEventListener('click', () => openNativeSettings('openAppSettings'))
   }
@@ -6253,6 +6267,7 @@
       refreshCurrentSessionSoon()
       flushOutbox().catch(() => {})
       markReadSoon()
+      refreshNotifyStatus()
     }
   })
   window.addEventListener('focus', () => {

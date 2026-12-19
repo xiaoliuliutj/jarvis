@@ -830,6 +830,24 @@ public class MainActivity extends Activity {
             runOnUiThread(MainActivity.this::requestSmsPermissionIfNeeded);
         }
 
+        /** 通知监听（票务行程自动同步）是否已获得系统「通知使用权」。 */
+        @JavascriptInterface
+        public boolean hasNotificationListenerAccess() {
+            return TicketNotificationListener.isEnabled(MainActivity.this);
+        }
+
+        /** 打开系统「通知使用权」设置页，让用户给 Jarvis 开启通知监听。 */
+        @JavascriptInterface
+        public void openNotificationListenerSettings() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                } catch (Exception ignored) {
+                    openAppSettings();
+                }
+            });
+        }
+
         /** 网页前台通道：用指定组件尝试新建闹钟。 */
         @JavascriptInterface
         public String tryAlarmComponent(String component, String customAction, int hour, int minute, String label,

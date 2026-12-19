@@ -539,6 +539,8 @@ public class NotifyService extends Service {
 
             // 连接恢复后先补拉；第一轮只记录游标，不会把全部旧消息弹出来。
             try { syncMissed(true); } catch (Exception ignored) {}
+            // 补发断线期间攒下的手机端事件（票务通知等）。
+            try { flushPendingDeviceEvents(this); } catch (Exception ignored) {}
 
             ByteArrayOutputStream textBuffer = new ByteArrayOutputStream();
             while (running) {
@@ -608,12 +610,67 @@ public class NotifyService extends Service {
         }
     }
 
-    private static void sendJson(String json) {
+    private static boolean sendJson(String json) {
         OutputStream out = wsOut;
-        if (out == null || json == null) return;
+        if (out == null || json == null) return false;
         try {
             sendFrame(out, 0x1, json.getBytes(StandardCharsets.UTF_8));
+            return true;
         } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static final Object DEVICE_EVENT_LOCK = new Object();
+
+    /** 手机端事件（如票务通知）先落 SharedPreferences 队列，连上 Bridge 后再发，断线不丢。 */
+    public static void queueDeviceEvent(Context context, JSONObject event) {
+        if (event == null) return;
+        synchronized (DEVICE_EVENT_LOCK) {
+            try {
+                SharedPreferences sp = context.getSharedPreferences("jarvis", Context.MODE_PRIVATE);
+                JSONArray queue;
+                try {
+                    queue = new JSONArray(sp.getString("pendingDeviceEvents", "[]"));
+                } catch (Exception e) {
+                    queue = new JSONArray();
+                }
+                queue.put(event);
+                while (queue.length() > 20) queue.remove(0);
+                sp.edit().putString("pendingDeviceEvents", queue.toString()).apply();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** 把队列里的手机端事件通过当前 WebSocket 发给 Bridge；没连着就留着等下次重连再发。 */
+    public static boolean flushPendingDeviceEvents(Context context) {
+        synchronized (DEVICE_EVENT_LOCK) {
+            if (wsOut == null) return false;
+            try {
+                SharedPreferences sp = context.getSharedPreferences("jarvis", Context.MODE_PRIVATE);
+                JSONArray queue = new JSONArray(sp.getString("pendingDeviceEvents", "[]"));
+                if (queue.length() == 0) return true;
+                JSONArray remaining = new JSONArray();
+                for (int i = 0; i < queue.length(); i++) {
+                    JSONObject ev = queue.optJSONObject(i);
+                    if (ev == null) continue;
+                    JSONObject payload = new JSONObject();
+                    payload.put("type", "device_event");
+                    payload.put("id", ev.optString("id", ""));
+                    payload.put("kind", ev.optString("kind", ""));
+                    payload.put("package", ev.optString("package", ""));
+                    payload.put("app", ev.optString("app", ""));
+                    payload.put("title", ev.optString("title", ""));
+                    payload.put("text", ev.optString("text", ""));
+                    payload.put("at", ev.optLong("at", System.currentTimeMillis()));
+                    if (!sendJson(payload.toString())) remaining.put(ev);
+                }
+                sp.edit().putString("pendingDeviceEvents", remaining.toString()).apply();
+                return remaining.length() == 0;
+            } catch (Exception e) {
+                return false;
+            }
         }
     }
 
