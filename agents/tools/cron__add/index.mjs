@@ -23,6 +23,7 @@ server.tool(
     hour: z.number().int().min(0).max(23).optional().describe('触发小时'),
     minute: z.number().int().min(0).max(59).optional().describe('触发分钟'),
     dayOfWeek: z.number().int().min(0).max(6).optional().describe('0=周日 … 6=周六'),
+    dayOfMonth: z.number().int().min(1).max(31).optional().describe('每月几号触发（1-31；当月没有这一天时在月末最后一天触发）'),
     at: z.string().optional().describe('一次性触发时间（本地时间 "YYYY-MM-DD HH:mm" 或 ISO 8601），到点触发一次后任务自动删除；与 hour/minute/idleHours 互斥'),
     idleHours: z.number().min(0.5).optional().describe('空闲触发：用户多少小时没有互动后触发（与 hour/minute 互斥）'),
     refireHours: z.number().min(1).optional().describe('空闲触发后，每隔多少小时允许再次触发（默认同 idleHours）'),
@@ -30,7 +31,7 @@ server.tool(
     summary: z.string().optional().describe('给用户看的一句话简介（App 任务列表 / 消息标识里展示）'),
     principalId: z.string().optional().describe('仅 main 可用：给指定用户创建'),
   },
-  async ({ id, enabled = true, hour, minute, dayOfWeek, at, idleHours, refireHours, prompt, summary, principalId }) => {
+  async ({ id, enabled = true, hour, minute, dayOfWeek, dayOfMonth, at, idleHours, refireHours, prompt, summary, principalId }) => {
     const target = principalId || callerId
     if (role !== 'maintainer' && target !== callerId) {
       return { content: [{ type: 'text', text: '❌ 只能给自己创建定时任务。' }] }
@@ -56,6 +57,7 @@ server.tool(
       if (hour !== undefined) schedule.hour = hour
       if (minute !== undefined) schedule.minute = minute
       if (dayOfWeek !== undefined) schedule.dayOfWeek = dayOfWeek
+      if (dayOfMonth !== undefined) schedule.dayOfMonth = dayOfMonth
     }
 
     crons.push({

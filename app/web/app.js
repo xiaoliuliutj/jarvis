@@ -97,6 +97,7 @@
       tools: $('view-tools'),
       usage: $('view-usage'),
       tasks: $('view-tasks'),
+      ledger: $('view-ledger'),
       settings: $('view-settings'),
     },
     navButtons: Array.from(document.querySelectorAll('.nav-btn')),
@@ -172,6 +173,15 @@
     addCronBtn: $('addCronBtn'),
     scheduleList: $('scheduleList'),
     cronList: $('cronList'),
+    ledgerSub: $('ledgerSub'),
+    ledgerRefreshBtn: $('ledgerRefreshBtn'),
+    ledgerPrevBtn: $('ledgerPrevBtn'),
+    ledgerNextBtn: $('ledgerNextBtn'),
+    ledgerMonthLabel: $('ledgerMonthLabel'),
+    ledgerCards: $('ledgerCards'),
+    ledgerBudget: $('ledgerBudget'),
+    ledgerCats: $('ledgerCats'),
+    ledgerEntries: $('ledgerEntries'),
     scheduleModal: $('scheduleModal'),
     scheduleModalTitle: $('scheduleModalTitle'),
     scheduleModalClose: $('scheduleModalClose'),
@@ -190,11 +200,13 @@
     cronSummaryInput: $('cronSummaryInput'),
     cronRuleType: $('cronRuleType'),
     cronRuleWeekly: $('cronRuleWeekly'),
+    cronRuleMonthly: $('cronRuleMonthly'),
     cronRuleHM: $('cronRuleHM'),
     cronRuleMinuteOnly: $('cronRuleMinuteOnly'),
     cronRuleOnce: $('cronRuleOnce'),
     cronRuleIdle: $('cronRuleIdle'),
     cronDowInput: $('cronDowInput'),
+    cronDomInput: $('cronDomInput'),
     cronHourInput: $('cronHourInput'),
     cronMinuteInput: $('cronMinuteInput'),
     cronMinuteOnlyInput: $('cronMinuteOnlyInput'),
@@ -2804,6 +2816,7 @@
     if (s.at !== undefined) return 'once'
     if (s.idleHours !== undefined) return 'idle'
     if (s.hour === undefined) return 'hourly'
+    if (s.dayOfMonth !== undefined) return 'monthly'
     if (s.dayOfWeek !== undefined) return 'weekly'
     return 'daily'
   }
@@ -2811,7 +2824,8 @@
   function updateCronRuleFields() {
     const rule = el.cronRuleType.value
     el.cronRuleWeekly.classList.toggle('hidden', rule !== 'weekly')
-    el.cronRuleHM.classList.toggle('hidden', !(rule === 'daily' || rule === 'weekly'))
+    el.cronRuleMonthly.classList.toggle('hidden', rule !== 'monthly')
+    el.cronRuleHM.classList.toggle('hidden', !(rule === 'daily' || rule === 'weekly' || rule === 'monthly'))
     el.cronRuleMinuteOnly.classList.toggle('hidden', rule !== 'hourly')
     el.cronRuleOnce.classList.toggle('hidden', rule !== 'once')
     el.cronRuleIdle.classList.toggle('hidden', rule !== 'idle')
@@ -2829,6 +2843,7 @@
     const s = item?.schedule || {}
     el.cronRuleType.value = item ? cronRuleOf(s) : 'daily'
     el.cronDowInput.value = s.dayOfWeek !== undefined ? String(s.dayOfWeek) : '1'
+    el.cronDomInput.value = s.dayOfMonth !== undefined ? String(s.dayOfMonth) : '1'
     el.cronHourInput.value = s.hour !== undefined ? String(s.hour) : '9'
     el.cronMinuteInput.value = s.minute !== undefined ? String(s.minute) : '0'
     el.cronMinuteOnlyInput.value = s.minute !== undefined ? String(s.minute) : '0'
@@ -2855,6 +2870,8 @@
       schedule = { hour: Number(el.cronHourInput.value), minute: Number(el.cronMinuteInput.value) }
     } else if (rule === 'weekly') {
       schedule = { dayOfWeek: Number(el.cronDowInput.value), hour: Number(el.cronHourInput.value), minute: Number(el.cronMinuteInput.value) }
+    } else if (rule === 'monthly') {
+      schedule = { dayOfMonth: Number(el.cronDomInput.value), hour: Number(el.cronHourInput.value), minute: Number(el.cronMinuteInput.value) }
     } else if (rule === 'hourly') {
       schedule = { minute: Number(el.cronMinuteOnlyInput.value) }
     } else if (rule === 'once') {
@@ -2968,6 +2985,177 @@
   })
   showTaskTab(state.taskTab)
 
+  // ── 账本 ────────────────────────────────────────────────────────────────
+  let ledgerMonth = ''
+  let ledgerReqToken = 0
+
+  function ledgerMonthKey(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  }
+  function shiftLedgerMonth(mk, delta) {
+    const [y, m] = mk.split('-').map(Number)
+    return ledgerMonthKey(new Date(y, m - 1 + delta, 1))
+  }
+  function ledgerMoney(n) {
+    return '¥' + (Number(n) || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  }
+  function ledgerShortTime(iso) {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return ''
+    return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+
+  async function loadLedger() {
+    const token = ++ledgerReqToken
+    try {
+      const q = ledgerMonth ? `?month=${encodeURIComponent(ledgerMonth)}` : ''
+      const data = await api('/api/v1/ledger' + q)
+      if (token !== ledgerReqToken) return
+      ledgerMonth = data.month
+      renderLedger(data)
+    } catch (err) {
+      if (token === ledgerReqToken) el.ledgerEntries.textContent = `加载失败：${err.message}`
+    }
+  }
+
+  function renderLedger(data) {
+    const { month, summary, entries, budget } = data
+    const [y, m] = month.split('-').map(Number)
+    const nowMk = ledgerMonthKey(new Date())
+    el.ledgerMonthLabel.textContent = `${y}年${m}月`
+    const atLatest = month >= nowMk
+    el.ledgerNextBtn.disabled = atLatest
+    el.ledgerNextBtn.classList.toggle('is-disabled', atLatest)
+
+    // 顶部统计卡
+    el.ledgerCards.textContent = ''
+    const daysInMonth = new Date(y, m, 0).getDate()
+    const dayCount = month === nowMk ? new Date().getDate() : daysInMonth
+    const avg = dayCount > 0 ? summary.expense / dayCount : 0
+    const cards = [
+      { label: '支出', value: ledgerMoney(summary.expense), cls: 'ledger-stat-expense' },
+      { label: '收入', value: ledgerMoney(summary.income), cls: 'ledger-stat-income' },
+      { label: '笔数', value: `${summary.count} 笔` },
+      { label: '日均支出', value: ledgerMoney(avg) },
+    ]
+    for (const c of cards) {
+      const card = document.createElement('div')
+      card.className = 'stat-card'
+      const label = document.createElement('div')
+      label.className = 'stat-label'
+      label.textContent = c.label
+      const value = document.createElement('div')
+      value.className = 'stat-value' + (c.cls ? ' ' + c.cls : '')
+      value.textContent = c.value
+      card.append(label, value)
+      el.ledgerCards.appendChild(card)
+    }
+
+    // 预算进度
+    el.ledgerBudget.textContent = ''
+    if (budget && budget.monthly > 0) {
+      const wrap = document.createElement('div')
+      wrap.className = 'ledger-budget-card' + (budget.exceeded ? ' exceeded' : '')
+      const head = document.createElement('div')
+      head.className = 'ledger-budget-head'
+      const left = document.createElement('span')
+      left.textContent = budget.exceeded ? '本月预算 · 已超支' : '本月预算'
+      const right = document.createElement('span')
+      right.textContent = `${ledgerMoney(budget.spent)} / ${ledgerMoney(budget.monthly)}（${budget.percent}%）`
+      head.append(left, right)
+      const track = document.createElement('div')
+      track.className = 'ledger-budget-track'
+      const fill = document.createElement('div')
+      fill.className = 'ledger-budget-fill'
+      fill.style.width = `${Math.min(100, budget.percent)}%`
+      track.appendChild(fill)
+      const foot = document.createElement('div')
+      foot.className = 'ledger-budget-foot'
+      foot.textContent = budget.exceeded
+        ? `超支 ${ledgerMoney(budget.spent - budget.monthly)}`
+        : `还剩 ${ledgerMoney(budget.monthly - budget.spent)}`
+      wrap.append(head, track, foot)
+      el.ledgerBudget.appendChild(wrap)
+    }
+
+    // 分类
+    el.ledgerCats.textContent = ''
+    const cats = Object.entries(summary.byCategory || {}).sort((a, b) => b[1].total - a[1].total)
+    if (!cats.length) {
+      const empty = document.createElement('div')
+      empty.className = 'task-empty'
+      empty.textContent = '这个月还没有支出记录'
+      el.ledgerCats.appendChild(empty)
+    } else {
+      const maxTotal = cats[0][1].total || 1
+      for (const [name, v] of cats) {
+        const row = document.createElement('div')
+        row.className = 'bar-row ledger-cat-row'
+        const n = document.createElement('div')
+        n.className = 'bar-name'
+        n.textContent = name
+        const track = document.createElement('div')
+        track.className = 'bar-track'
+        const fill = document.createElement('div')
+        fill.className = 'bar-fill'
+        fill.style.width = `${Math.max(4, Math.round((v.total / maxTotal) * 100))}%`
+        track.appendChild(fill)
+        const val = document.createElement('div')
+        val.className = 'bar-value ledger-cat-value'
+        val.textContent = `${ledgerMoney(v.total)} · ${v.count}笔`
+        row.append(n, track, val)
+        el.ledgerCats.appendChild(row)
+      }
+    }
+
+    // 明细
+    el.ledgerEntries.textContent = ''
+    if (!entries.length) {
+      const empty = document.createElement('div')
+      empty.className = 'task-empty'
+      empty.textContent = '这个月没有账目'
+      el.ledgerEntries.appendChild(empty)
+    } else {
+      for (const e of entries) {
+        const row = document.createElement('div')
+        row.className = 'ledger-entry'
+        const main = document.createElement('div')
+        main.className = 'ledger-entry-main'
+        const title = document.createElement('div')
+        title.className = 'ledger-entry-title'
+        title.textContent = e.merchant || e.channelLabel || (e.direction === 'income' ? '收入' : '消费')
+        const sub = document.createElement('div')
+        sub.className = 'ledger-entry-sub'
+        sub.textContent = [
+          ledgerShortTime(e.time),
+          [e.category, e.detail].filter(Boolean).join('/'),
+          e.channelLabel,
+          e.note,
+        ].filter(Boolean).join(' · ')
+        main.append(title, sub)
+        const amt = document.createElement('div')
+        amt.className = 'ledger-entry-amount ' + (e.direction === 'income' ? 'income' : 'expense')
+        amt.textContent = (e.direction === 'income' ? '+' : '-') + ledgerMoney(e.amount)
+        row.append(main, amt)
+        el.ledgerEntries.appendChild(row)
+      }
+    }
+  }
+
+  el.ledgerRefreshBtn.addEventListener('click', () => loadLedger())
+  el.ledgerPrevBtn.addEventListener('click', () => {
+    if (!ledgerMonth) return
+    ledgerMonth = shiftLedgerMonth(ledgerMonth, -1)
+    loadLedger()
+  })
+  el.ledgerNextBtn.addEventListener('click', () => {
+    if (!ledgerMonth) return
+    const next = shiftLedgerMonth(ledgerMonth, 1)
+    if (next > ledgerMonthKey(new Date())) return
+    ledgerMonth = next
+    loadLedger()
+  })
+
   // ── tabs ────────────────────────────────────────────────────────────────
 
   function showTab(name) {
@@ -2987,6 +3175,7 @@
     if (name === 'tools') loadTools()
     if (name === 'usage') loadUsage()
     if (name === 'tasks') loadTasks()
+    if (name === 'ledger') loadLedger()
     if (name === 'settings') loadSettings()
     syncChatVisible()
   }

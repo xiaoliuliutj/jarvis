@@ -40,12 +40,15 @@ export function formatCronSchedule(s = {}) {
   if (s.dailyRandom === 'sleep-start') return '每天随机时刻（入睡）'
   if (s.dailyRandom === 'wake') return '每天随机时刻（起床）'
   const d = s.dayOfWeek === undefined ? '' : `${WEEK[s.dayOfWeek] ?? ''} `
+  const dom = s.dayOfMonth === undefined
+    ? ''
+    : `每月${Array.isArray(s.dayOfMonth) ? s.dayOfMonth.join('/') : s.dayOfMonth}日 `
   if (s.hour === undefined) {
-    return s.minute === undefined ? '未设置时间' : `${d}每小时 :${pad(s.minute)}`
+    return s.minute === undefined ? '未设置时间' : `${d}${dom}每小时 :${pad(s.minute)}`
   }
   const h = pad(s.hour)
   const m = s.minute === undefined ? '*' : pad(s.minute)
-  return `${d}${h}:${m}`
+  return `${dom}${d}${h}:${m}`
 }
 
 /** 是否是定时任务系统内部使用的任务（日程提醒 / 日程完成确认，不展示给用户）。 */

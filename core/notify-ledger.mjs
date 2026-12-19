@@ -31,18 +31,38 @@ export function ledgerFilePath(principalId) {
   return path.join(workspaceDir(principalId), LEDGER_DIR_NAME, LEDGER_FILE_NAME)
 }
 
+function normalizeBudget(raw) {
+  const monthly = Number(raw?.monthly)
+  return {
+    monthly: Number.isFinite(monthly) && monthly > 0 ? Math.round(monthly * 100) / 100 : 0,
+    alertedMonth: String(raw?.alertedMonth || ''),
+  }
+}
+
 function emptyLedger() {
-  return { version: 1, updatedAt: '', entries: [], recentEvents: [] }
+  return { version: 1, updatedAt: '', entries: [], recentEvents: [], budget: { monthly: 0, alertedMonth: '' } }
 }
 
 export function readLedger(principalId) {
   try {
     const raw = JSON.parse(fs.readFileSync(ledgerFilePath(principalId), 'utf-8'))
     if (raw && Array.isArray(raw.entries)) {
-      return { version: 1, updatedAt: raw.updatedAt || '', entries: raw.entries, recentEvents: Array.isArray(raw.recentEvents) ? raw.recentEvents : [] }
+      return {
+        version: 1,
+        updatedAt: raw.updatedAt || '',
+        entries: raw.entries,
+        recentEvents: Array.isArray(raw.recentEvents) ? raw.recentEvents : [],
+        budget: normalizeBudget(raw.budget),
+      }
     }
   } catch {}
   return emptyLedger()
+}
+
+export function monthKeyOf(d = new Date()) {
+  const date = d instanceof Date ? d : new Date(d)
+  if (Number.isNaN(date.getTime())) return ''
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
 }
 
 function writeLedger(principalId, ledger) {
@@ -282,8 +302,9 @@ export function ingestLedgerEvent(principalId, event) {
       updatedAt: nowIso,
     }
     ledger.entries.push(entry)
+    const budgetText = maybeBudgetAlert(ledger, new Date(nowMs))
     writeLedger(principalId, ledger)
-    return { action: 'recorded', entry, notifyText: notify ? buildNotifyText(entry) : '' }
+    return { action: 'recorded', entry, notifyText: notify ? buildNotifyText(entry) : '', budgetText }
   } catch (err) {
     return { action: 'error', error: err?.message || String(err) }
   }
@@ -318,4 +339,182 @@ export function summarizeLedger(entries, { month = '' } = {}) {
     income: Math.round(income * 100) / 100,
     byCategory,
   }
+}
+
+// ── 预算 ────────────────────────────────────────────────────────────────────
+
+export function computeBudgetStatus(ledger, month = monthKeyOf()) {
+  const monthly = Number(ledger?.budget?.monthly) || 0
+  const spent = summarizeLedger(ledger?.entries, { month }).expense
+  return {
+    month,
+    monthly,
+    spent,
+    remaining: monthly > 0 ? Math.round((monthly - spent) * 100) / 100 : 0,
+    exceeded: monthly > 0 && spent > monthly,
+    percent: monthly > 0 ? Math.min(999, Math.round((spent / monthly) * 100)) : 0,
+  }
+}
+
+export function getBudgetStatus(principalId, month = monthKeyOf()) {
+  return computeBudgetStatus(readLedger(principalId), month)
+}
+
+/** 本月支出超过预算且这个月还没提醒过 → 写 alertedMonth 并返回提醒文案；否则返回空串 */
+function maybeBudgetAlert(ledger, now = new Date()) {
+  const budget = ledger.budget || (ledger.budget = normalizeBudget(null))
+  const monthly = Number(budget.monthly) || 0
+  if (monthly <= 0) return ''
+  const mk = monthKeyOf(now)
+  if (budget.alertedMonth === mk) return ''
+  const spent = summarizeLedger(ledger.entries, { month: mk }).expense
+  if (spent <= monthly) return ''
+  budget.alertedMonth = mk
+  return `💸 本月预算超了：预算 ¥${monthly.toFixed(2)}，已花 ¥${spent.toFixed(2)}（超 ¥${(spent - monthly).toFixed(2)}）`
+}
+
+export function setMonthlyBudget(principalId, monthly) {
+  const value = Math.round(Number(monthly) * 100) / 100
+  if (!Number.isFinite(value) || value < 0) throw new Error('预算金额不能为负数')
+  const ledger = readLedger(principalId)
+  ledger.budget = { monthly: value > 0 ? value : 0, alertedMonth: '' }
+  writeLedger(principalId, ledger)
+  return ledger.budget
+}
+
+// ── 手动补录 / 修改 / 删除 / 查询 ────────────────────────────────────────────
+
+function parseEntryTime(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return new Date()
+  const t = new Date(String(value).trim().replace(' ', 'T'))
+  if (Number.isNaN(t.getTime())) throw new Error('时间格式无法解析（用 YYYY-MM-DD HH:mm 或 ISO 8601）')
+  return t
+}
+
+export function addManualEntry(principalId, input = {}) {
+  const amount = Math.round(Math.abs(Number(input.amount)) * 100) / 100
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('金额要大于 0')
+  const direction = input.direction === 'income' ? 'income' : 'expense'
+  const merchant = String(input.merchant || '').trim().slice(0, 30)
+  const note = String(input.note || '').trim().slice(0, 200)
+  const when = parseEntryTime(input.time)
+  const cls = input.category
+    ? { category: String(input.category).trim() || '其他', detail: String(input.detail || '').trim() }
+    : classifyExpense(merchant, note)
+  const ledger = readLedger(principalId)
+  const nowIso = new Date().toISOString()
+  const entry = {
+    id: `led_${crypto.randomUUID().slice(0, 8)}`,
+    time: when.toISOString(),
+    amount,
+    direction,
+    merchant,
+    channel: 'manual',
+    channelLabel: '手动',
+    families: ['manual'],
+    category: cls.category || '其他',
+    detail: cls.detail || '',
+    notify: false,
+    notifySent: false,
+    sources: [{ eventId: '', kind: 'manual', app: '手动', title: '手动记账', text: note || merchant, at: Date.now(), fp: '' }],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  }
+  if (note) entry.note = note
+  ledger.entries.push(entry)
+  const budgetText = maybeBudgetAlert(ledger)
+  writeLedger(principalId, ledger)
+  return { entry, budgetText }
+}
+
+export function updateLedgerEntry(principalId, id, patch = {}) {
+  const ledger = readLedger(principalId)
+  const entry = ledger.entries.find(e => e.id === id)
+  if (!entry) throw new Error(`找不到账目 ${id}`)
+  if (patch.amount !== undefined) {
+    const a = Number(patch.amount)
+    if (!Number.isFinite(a) || a <= 0) throw new Error('金额要大于 0')
+    entry.amount = Math.round(a * 100) / 100
+  }
+  if (patch.direction !== undefined) {
+    if (patch.direction !== 'expense' && patch.direction !== 'income') throw new Error('方向只能是 expense 或 income')
+    entry.direction = patch.direction
+  }
+  if (patch.merchant !== undefined) entry.merchant = String(patch.merchant || '').trim().slice(0, 30)
+  if (patch.time !== undefined) entry.time = parseEntryTime(patch.time).toISOString()
+  if (patch.note !== undefined) {
+    const note = String(patch.note || '').trim().slice(0, 200)
+    if (note) entry.note = note
+    else delete entry.note
+  }
+  if (patch.category !== undefined || patch.detail !== undefined) {
+    entry.category = String(patch.category ?? entry.category ?? '其他').trim() || '其他'
+    entry.detail = String(patch.detail ?? entry.detail ?? '').trim()
+    entry.notify = false
+    entry.notifySent = false
+  }
+  entry.updatedAt = new Date().toISOString()
+  const budgetText = maybeBudgetAlert(ledger)
+  writeLedger(principalId, ledger)
+  return { entry, budgetText }
+}
+
+export function deleteLedgerEntry(principalId, id) {
+  const ledger = readLedger(principalId)
+  const idx = ledger.entries.findIndex(e => e.id === id)
+  if (idx < 0) throw new Error(`找不到账目 ${id}`)
+  const [entry] = ledger.entries.splice(idx, 1)
+  writeLedger(principalId, ledger)
+  return entry
+}
+
+export function listLedgerEntries(principalId, { month = '', category = '', keyword = '', direction = '', limit = 30 } = {}) {
+  const ledger = readLedger(principalId)
+  const kw = String(keyword || '').trim().toLowerCase()
+  const list = ledger.entries.filter(e => {
+    if (month && month !== 'all' && monthKeyOf(e.time) !== month) return false
+    if (category && (e.category || '其他') !== category) return false
+    if (direction && e.direction !== direction) return false
+    if (kw) {
+      const hay = `${e.merchant || ''} ${e.category || ''} ${e.detail || ''} ${e.channelLabel || ''} ${e.note || ''}`.toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
+  })
+  list.sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
+  return list.slice(0, Math.max(1, Math.min(200, Number(limit) || 30)))
+}
+
+// ── 文本格式化（工具 / 脚本共用） ────────────────────────────────────────────
+
+export function formatEntryLine(e) {
+  const d = new Date(e.time)
+  const md = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  const dir = e.direction === 'income' ? '收入' : '支出'
+  const cat = [e.category || '其他', e.detail].filter(Boolean).join('/')
+  const label = e.merchant || e.channelLabel || '—'
+  const note = e.note ? `（${e.note}）` : ''
+  return `[${e.id}] ${md} ${dir} ¥${Number(e.amount).toFixed(2)} · ${cat} · ${label}${note}`
+}
+
+export function formatSummaryText(summary, { month = '', budget = null } = {}) {
+  const title = month && month !== 'all' ? `${month} 账本` : '全部账本'
+  const lines = []
+  lines.push(`📒 ${title}`)
+  lines.push(`共 ${summary.count} 笔｜支出 ¥${summary.expense.toFixed(2)}｜收入 ¥${summary.income.toFixed(2)}`)
+  if (budget && budget.monthly > 0) {
+    if (budget.exceeded) {
+      lines.push(`预算 ¥${budget.monthly.toFixed(2)}（已用 ${budget.percent}%）｜⚠️ 已超支 ¥${(budget.spent - budget.monthly).toFixed(2)}`)
+    } else {
+      lines.push(`预算 ¥${budget.monthly.toFixed(2)}（已用 ${budget.percent}%）｜剩余 ¥${(budget.monthly - budget.spent).toFixed(2)}`)
+    }
+  }
+  const cats = Object.entries(summary.byCategory).sort((a, b) => b[1].total - a[1].total)
+  for (const [cat, v] of cats) {
+    const detail = Object.keys(v.details || {}).length
+      ? `：${Object.entries(v.details).map(([k, val]) => `${k} ¥${val.toFixed(2)}`).join('、')}`
+      : ''
+    lines.push(`- ${cat} ¥${v.total.toFixed(2)}（${v.count} 笔）${detail}`)
+  }
+  return lines.join('\n')
 }

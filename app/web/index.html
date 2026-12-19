@@ -163,6 +163,29 @@
         </div>
       </section>
 
+      <section id="view-ledger" class="view hidden">
+        <div class="page-head tasks-head">
+          <div>
+            <h2>账本</h2>
+            <div id="ledgerSub" class="page-sub">支付通知与银行短信自动记账</div>
+          </div>
+          <button id="ledgerRefreshBtn" class="icon-btn-square" type="button" aria-label="刷新" title="刷新">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          </button>
+        </div>
+        <div class="ledger-month-nav">
+          <button id="ledgerPrevBtn" class="ghost-btn compact" type="button" aria-label="上个月">‹</button>
+          <div id="ledgerMonthLabel" class="ledger-month-label"></div>
+          <button id="ledgerNextBtn" class="ghost-btn compact" type="button" aria-label="下个月">›</button>
+        </div>
+        <div id="ledgerCards" class="stat-grid ledger-cards"></div>
+        <div id="ledgerBudget" class="ledger-budget"></div>
+        <div class="section-title">分类</div>
+        <div id="ledgerCats" class="ledger-cats"></div>
+        <div class="section-title">明细</div>
+        <div id="ledgerEntries" class="ledger-entries"></div>
+      </section>
+
       <section id="view-settings" class="view hidden">
         <div class="page-head">
           <h2>设置</h2>
@@ -299,6 +322,10 @@
         <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
         <span class="nav-label">任务</span>
       </button>
+      <button class="nav-btn" data-tab="ledger">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg></span>
+        <span class="nav-label">账本</span>
+      </button>
       <button class="nav-btn" data-tab="tools">
         <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></span>
         <span class="nav-label">工具</span>
@@ -405,6 +432,7 @@
         <select id="cronRuleType">
           <option value="daily">每天</option>
           <option value="weekly">每周</option>
+          <option value="monthly">每月某日</option>
           <option value="hourly">每小时（固定分钟）</option>
           <option value="once">一次性</option>
           <option value="idle">空闲触发</option>
@@ -424,6 +452,9 @@
             <option value="0">周日</option>
           </select>
         </label>
+      </div>
+      <div class="task-rule-row" id="cronRuleMonthly">
+        <label>每月几号（1-31，没有该日则月末触发）<input id="cronDomInput" type="number" min="1" max="31" step="1" /></label>
       </div>
       <div class="task-rule-row" id="cronRuleHM">
         <label>小时（0-23）<input id="cronHourInput" type="number" min="0" max="23" step="1" /></label>

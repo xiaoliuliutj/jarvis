@@ -30,13 +30,25 @@ export function matchesNow(schedule, now = new Date(), state = null) {
     return now.getHours() === target.getHours() && now.getMinutes() === target.getMinutes()
   }
   // 没有任何已知时间字段的 schedule 不能当成"每分钟都触发"（旧代码在这里会误触发）
-  const hasFixedField = schedule.hour !== undefined || schedule.minute !== undefined || schedule.dayOfWeek !== undefined
+  const hasFixedField = schedule.hour !== undefined || schedule.minute !== undefined || schedule.dayOfWeek !== undefined || schedule.dayOfMonth !== undefined
   if (!hasFixedField) return false
   if (schedule.hour !== undefined && schedule.hour !== now.getHours()) return false
   if (schedule.minute !== undefined && schedule.minute !== now.getMinutes()) return false
   if (schedule.dayOfWeek !== undefined) {
     const days = Array.isArray(schedule.dayOfWeek) ? schedule.dayOfWeek : [schedule.dayOfWeek]
     if (!days.includes(now.getDay())) return false
+  }
+  if (schedule.dayOfMonth !== undefined) {
+    const days = Array.isArray(schedule.dayOfMonth) ? schedule.dayOfMonth : [schedule.dayOfMonth]
+    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
+    const today = now.getDate()
+    // 当月没有这一天（如 31 号）时落在月末最后一天触发
+    const matched = days.some(d => {
+      const n = Number(d)
+      if (!Number.isFinite(n)) return false
+      return Math.min(Math.max(1, Math.trunc(n)), daysInMonth) === today
+    })
+    if (!matched) return false
   }
   return true
 }

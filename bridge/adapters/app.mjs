@@ -48,6 +48,7 @@ import { queryOr } from '../../core/query-client.mjs'
 import { tailUiMessages, beforeUiMessages, afterUiMessages, uiReadInfo, historyTexts } from '../../core/read-model.mjs'
 import { listPendingApprovals, decideApproval } from '../../core/admin-approvals.mjs'
 import { parseFilePreview } from '../../core/file-parsers/index.mjs'
+import { readLedger, summarizeLedger, monthKeyOf, computeBudgetStatus } from '../../core/notify-ledger.mjs'
 
 export const id = 'app'
 
@@ -1164,9 +1165,34 @@ function buildServer() {
       if (!Number.isInteger(dow) || dow < 0 || dow > 6) throw new Error('星期需为 0-6')
       out.dayOfWeek = dow
     }
+    if (s.dayOfMonth !== undefined && s.dayOfMonth !== null && s.dayOfMonth !== '') {
+      if (out.hour === undefined) throw new Error('每月任务需要指定小时')
+      const dom = Number(s.dayOfMonth)
+      if (!Number.isInteger(dom) || dom < 1 || dom > 31) throw new Error('每月几号需为 1-31')
+      out.dayOfMonth = dom
+    }
     if (quietHours) out.quietHours = quietHours
     return out
   }
+
+  // ── 账本（移动网页「账本」页只读查看） ───────────────────────────────────
+  app.get('/api/v1/ledger', auth, (req, res) => {
+    try {
+      const { principal } = appPrincipalFor(req)
+      const monthRaw = String(req.query.month || '')
+      const month = /^\d{4}-\d{2}$/.test(monthRaw) ? monthRaw : monthKeyOf(new Date())
+      const ledger = readLedger(principal.id)
+      const summary = summarizeLedger(ledger.entries, { month })
+      const entries = ledger.entries
+        .filter(e => monthKeyOf(e.time) === month)
+        .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
+      const budget = computeBudgetStatus(ledger, month)
+      const months = [...new Set(ledger.entries.map(e => monthKeyOf(e.time)).filter(Boolean))].sort().reverse()
+      res.json({ ok: true, month, months, summary, entries, budget })
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message })
+    }
+  })
 
   function cronView(c, last) {
     return {

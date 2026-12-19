@@ -622,15 +622,17 @@ function handleLedgerDeviceEvent({ principalId, deviceId, event }) {
     amount: result.entry?.amount ?? null,
     direction: result.entry?.direction || '',
   })
-  if (!result.notifyText) return
-  sendToPrincipal(principal, result.notifyText, { tag: '', cronSummary: '' })
+  // 出行差旅提醒 + 预算超支提醒（可能是空）
+  const ledgerMessage = [result.notifyText, result.budgetText].filter(Boolean).join('\n')
+  if (!ledgerMessage) return
+  sendToPrincipal(principal, ledgerMessage, { tag: '', cronSummary: '' })
     .then(async (account) => {
       if (!account) {
         logWarn('notify.ledger.no-account', '', { principalId })
         return
       }
       await deliverOutbox(principal.id, account.sourceType, account.accountId, account.externalUserId)
-      broadcast({ type: 'cron_result', principalId: principal.id, taskId: 'device-ledger', text: result.notifyText, sessionId: null })
+      broadcast({ type: 'cron_result', principalId: principal.id, taskId: 'device-ledger', text: ledgerMessage, sessionId: null })
     })
     .catch(err => logError('notify.ledger.deliver_fail', err?.message || String(err), { principalId }))
 }
