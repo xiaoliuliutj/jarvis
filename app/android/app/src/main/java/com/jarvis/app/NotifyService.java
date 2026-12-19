@@ -74,7 +74,7 @@ public class NotifyService extends Service {
     private static final List<NotifItem> history = new ArrayList<>();
 
     private volatile boolean running = false;
-    private volatile Socket socket = null;
+    private static volatile Socket socket = null;
     private static volatile OutputStream wsOut = null;
     private Thread worker = null;
     private SharedPreferences prefs;
@@ -295,6 +295,8 @@ public class NotifyService extends Service {
 
         scheduleWatchdog();
         startWorker();
+        // 看门狗/启动时顺便重试补发积压的手机端事件
+        try { flushPendingDeviceEvents(this); } catch (Exception ignored) {}
         // 看门狗拉起服务时，如果通知监听已授权但没真正连上（升级/被系统解绑），主动请求重绑
         try {
             if (TicketNotificationListener.isEnabled(this) && !TicketNotificationListener.isConnected()) {
@@ -483,7 +485,7 @@ public class NotifyService extends Service {
         }
     }
 
-    private void closeSocket() {
+    private static void closeSocket() {
         Socket current = socket;
         socket = null;
         if (current != null) {
@@ -599,6 +601,8 @@ public class NotifyService extends Service {
                 }
                 if (opcode == 0x9) {
                     sendFrame(out, 0xA, payload);
+                    // 服务端每 25 秒 ping 一次：顺便重试补发积压的手机端事件（防止单次发送失败后一直卡在队列）
+                    try { flushPendingDeviceEvents(NotifyService.this); } catch (Exception ignored) {}
                     continue;
                 }
                 if (opcode == 0xA) {
@@ -673,7 +677,11 @@ public class NotifyService extends Service {
                     payload.put("title", ev.optString("title", ""));
                     payload.put("text", ev.optString("text", ""));
                     payload.put("at", ev.optLong("at", System.currentTimeMillis()));
-                    if (!sendJson(payload.toString())) remaining.put(ev);
+                    if (!sendJson(payload.toString())) {
+                        remaining.put(ev);
+                        // 写失败说明这条连接已经不可用了：主动关掉，让 worker 立即重连并在重连时补发
+                        try { closeSocket(); } catch (Exception ignored) {}
+                    }
                 }
                 sp.edit().putString("pendingDeviceEvents", remaining.toString()).apply();
                 return remaining.length() == 0;

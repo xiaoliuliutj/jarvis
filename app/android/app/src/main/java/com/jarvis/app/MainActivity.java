@@ -122,6 +122,8 @@ public class MainActivity extends Activity {
         super.onResume();
         NotifyService.setAppVisible(this, true);
         rebindNotificationListenerIfNeeded();
+        // 打开 App 时顺便重试补发积压的手机端事件（记账/票务通知等）
+        try { NotifyService.flushPendingDeviceEvents(this); } catch (Exception ignored) {}
     }
 
     /** 应用更新后系统可能不会自动重绑通知监听服务：已授权时主动请求重绑。 */
