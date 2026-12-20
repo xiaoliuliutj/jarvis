@@ -13,16 +13,19 @@
  *     estimatedMinutes,     预计需要多少分钟（模型按内容估；估不出兜底 60）
  *     expectedDoneAt,       预计完成时间（到点开始确认询问）
  *     confirmCount,         已询问次数（上限 3 次）
+ *     confirmSkipCount,     连续跳过次数（到点确认时已知还没完成 → 跳过不发问；上限 3 次）
  *     lastConfirmAt,        最近一次询问时间
  *     nextConfirmAt,        下次询问/超时检查时间
- *     confirmSource,        '' | 'user' | 'timeout' | 'auto' | 'not-done' | 'legacy'
- *     confirmStoppedAt,     停止继续询问的时间（次数用尽 / 旧版遗留）
+ *     confirmSource,        '' | 'user' | 'timeout' | 'auto' | 'not-done' | 'skipped' | 'legacy'
+ *     confirmStoppedAt,     停止继续询问的时间（次数用尽 / 连续跳过 / 旧版遗留）
  *     autoComplete,         固定时间窗日程：true 时到 expectedDoneAt 自动完成，不询问
  *     createdAt, updatedAt
  *   }
  *
  * 状态流转：
  *   pending → (到 expectedDoneAt 询问) → unconfirmed → 用户确认 → done（confirmSource=user）
+ *   到点确认时已经知道还没完成（主人说过还没做/改到某时做，或备注进度没做完）→
+ *   不发询问、不计询问次数，顺延到次日 10:00 再看；连续跳过 3 次 → 停止询问（confirmSource=skipped）
  *   unconfirmed 按 4h / 12h 间隔再问；第 3 次后 24h 仍无回复 → done（confirmSource=timeout，视为完成）
  *   固定时间窗（autoComplete=true）→ 到 expectedDoneAt 直接 done（confirmSource=auto，不询问）
  *   用户明确说没做且次数用尽 → 停在 unconfirmed 且停止询问（confirmSource=not-done）
@@ -45,7 +48,9 @@ import {
   removeScheduleConfirmTask,
   computeFirstConfirmAtMs,
   computeNextConfirmAtMs,
+  computeSkippedConfirmAtMs,
   MAX_CONFIRM_ASKS,
+  MAX_CONFIRM_SKIPS,
   DEFAULT_ESTIMATED_MINUTES,
 } from './schedule-cron.mjs'
 
@@ -58,6 +63,7 @@ const PRIORITIES = new Set(['low', 'normal', 'high'])
 function normalizeSchedule(item) {
   const est = Number(item.estimatedMinutes)
   const confirmCount = Number(item.confirmCount)
+  const confirmSkipCount = Number(item.confirmSkipCount)
   return {
     ...item,
     status: STATUSES.has(item.status) ? item.status : 'pending',
@@ -68,6 +74,7 @@ function normalizeSchedule(item) {
     estimatedMinutes: Number.isFinite(est) && est > 0 ? est : null,
     expectedDoneAt: item.expectedDoneAt || null,
     confirmCount: Number.isInteger(confirmCount) && confirmCount > 0 ? confirmCount : 0,
+    confirmSkipCount: Number.isInteger(confirmSkipCount) && confirmSkipCount > 0 ? confirmSkipCount : 0,
     lastConfirmAt: item.lastConfirmAt || null,
     nextConfirmAt: item.nextConfirmAt || null,
     confirmSource: typeof item.confirmSource === 'string' ? item.confirmSource : '',
@@ -210,6 +217,7 @@ export function migrateLegacySchedules(principalId, now = Date.now()) {
       item.estimatedMinutes = timing.estimatedMinutes
       item.expectedDoneAt = timing.expectedDoneAt
       item.confirmCount = 0
+      item.confirmSkipCount = 0
       item.lastConfirmAt = null
       item.confirmSource = ''
       item.confirmStoppedAt = null
@@ -258,6 +266,7 @@ export function addSchedule(principalId, input) {
     estimatedMinutes,
     expectedDoneAt,
     confirmCount: 0,
+    confirmSkipCount: 0,
     lastConfirmAt: null,
     nextConfirmAt: null,
     confirmSource: '',
@@ -360,6 +369,7 @@ export function updateSchedule(principalId, id, updates) {
       schedule.doneAt = null
       if (prevStatus !== 'pending') {
         schedule.confirmCount = 0
+        schedule.confirmSkipCount = 0
         schedule.lastConfirmAt = null
         schedule.confirmSource = ''
         schedule.confirmStoppedAt = null
@@ -384,17 +394,21 @@ export function updateSchedule(principalId, id, updates) {
     schedule.status = 'pending'
     schedule.doneAt = null
     schedule.confirmCount = 0
+    schedule.confirmSkipCount = 0
     schedule.lastConfirmAt = null
     schedule.confirmSource = ''
     schedule.confirmStoppedAt = null
     schedule.nextConfirmAt = null
   }
 
-  // 维护 nextConfirmAt
+  // 维护 nextConfirmAt（跳过确认时 confirmCount 仍是 0，但 nextConfirmAt 已经顺延，不能覆盖）
   if (['pending', 'unconfirmed'].includes(schedule.status) && !schedule.confirmStoppedAt) {
     if ((Number(schedule.confirmCount) || 0) === 0) {
-      const firstAt = computeFirstConfirmAtMs(schedule)
-      schedule.nextConfirmAt = firstAt ? new Date(firstAt).toISOString() : null
+      const deferredBySkip = (Number(schedule.confirmSkipCount) || 0) > 0 && !!schedule.nextConfirmAt
+      if (!deferredBySkip) {
+        const firstAt = computeFirstConfirmAtMs(schedule)
+        schedule.nextConfirmAt = firstAt ? new Date(firstAt).toISOString() : null
+      }
     } else if (!schedule.nextConfirmAt) {
       schedule.nextConfirmAt = new Date(computeNextConfirmAtMs(schedule)).toISOString()
     }
@@ -431,8 +445,8 @@ export function markReminderSent(principalId, id) {
 }
 
 /**
- * 到点触发一次确认询问：状态转未确定，confirmCount+1，并排好下次询问/超时检查。
- * 由 cron 触发确认任务时调用（bridge/electron 的 prepareScheduleConfirm）。
+ * 到点真正发出了确认询问：状态转未确定，confirmCount+1，并排好下次询问/超时检查。
+ * 由确认回合结束后的 finalizeScheduleConfirm 调用（模型没跳过时才走到这里）。
  */
 export function markConfirmAsked(principalId, id, now = Date.now()) {
   const schedules = readSchedules(principalId)
@@ -447,9 +461,41 @@ export function markConfirmAsked(principalId, id, now = Date.now()) {
   const iso = new Date(now).toISOString()
   schedule.status = 'unconfirmed'
   schedule.confirmCount = (Number(schedule.confirmCount) || 0) + 1
+  schedule.confirmSkipCount = 0
   schedule.lastConfirmAt = iso
   schedule.nextConfirmAt = new Date(computeNextConfirmAtMs(schedule, now)).toISOString()
   schedule.updatedAt = iso
+  writeSchedules(principalId, schedules)
+  try { applyScheduleConfirm(principalId, schedule, now) } catch (err) { console.error('[schedule] 更新确认任务失败:', err?.message || err) }
+  return schedule
+}
+
+/**
+ * 确认任务到点但模型判断「已经知道还没完成」→ 跳过本次询问（不发消息）：
+ *   - 不计入 confirmCount，也不触发「问满 3 次后 24h 视为完成」
+ *   - 顺延到次日 10:00 再看；连续跳过 MAX_CONFIRM_SKIPS 次 → 停止询问（confirmSource=skipped）
+ *   - 本回合里模型已把 expectedDoneAt 改到未来（nextConfirmAt 被排到未来）→ 尊重改期，不动
+ */
+export function markConfirmSkipped(principalId, id, now = Date.now()) {
+  const schedules = readSchedules(principalId)
+  const schedule = schedules.find(item => item.id === id)
+  if (!schedule) return null
+  if (!['pending', 'unconfirmed'].includes(schedule.status)) return null
+  if (schedule.confirmStoppedAt || schedule.confirmSource === 'legacy') return null
+  const plannedAt = Date.parse(schedule.nextConfirmAt || '')
+  if (Number.isFinite(plannedAt) && plannedAt > now + 60_000) return null
+  const iso = new Date(now).toISOString()
+  schedule.status = 'unconfirmed'
+  schedule.confirmSkipCount = (Number(schedule.confirmSkipCount) || 0) + 1
+  schedule.updatedAt = iso
+  if (schedule.confirmSkipCount >= MAX_CONFIRM_SKIPS) {
+    schedule.confirmStoppedAt = iso
+    schedule.confirmSource = 'skipped'
+    schedule.nextConfirmAt = null
+    if (!schedule.outcome) schedule.outcome = `连续 ${MAX_CONFIRM_SKIPS} 次到点确认时已知未完成，已停止询问`
+  } else {
+    schedule.nextConfirmAt = new Date(computeSkippedConfirmAtMs(now)).toISOString()
+  }
   writeSchedules(principalId, schedules)
   try { applyScheduleConfirm(principalId, schedule, now) } catch (err) { console.error('[schedule] 更新确认任务失败:', err?.message || err) }
   return schedule
@@ -540,7 +586,9 @@ export function formatScheduleLine(item, index = 0) {
     status = '已取消'
   } else if (item.status === 'unconfirmed') {
     const count = Number(item.confirmCount) || 0
+    const skipCount = Number(item.confirmSkipCount) || 0
     const parts = [`已询问 ${count}/${MAX_CONFIRM_ASKS} 次`]
+    if (skipCount > 0) parts.push(`已跳过 ${skipCount} 次`)
     if (item.confirmStoppedAt) parts.push(item.confirmSource === 'legacy' ? '旧版遗留，已停止询问' : '已停止询问')
     else if (item.nextConfirmAt) parts.push(`下次询问：${formatDateTime(item.nextConfirmAt)}`)
     status = `未确定（${parts.join('，')}）`

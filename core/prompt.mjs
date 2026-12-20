@@ -51,8 +51,9 @@ const TOOL_HINT_SCHEDULE = `
 - 添加日程时必须按内容预估预计耗时并传入 estimatedMinutes（分钟）；火车到站/航班落地/面试结束/体检结束等硬节点可以直接传 expectedDoneAt。实在估不出来才用 60 分钟兜底，不要不看内容就填固定值。
 - 固定时间窗事件（固定开始+固定结束：演出/会议/面试/乘车/航班/体检等）：传 expectedDoneAt=结束时间并设 autoComplete=true，到结束时间自动完成、不会询问是否完成；自己的任务类（改论文/改简历等没有硬时间）不要设 autoComplete，用 estimatedMinutes，到预计完成时间后会偶尔询问是否完成。
 - 到预计完成时间后系统会自动询问主人是否完成（最多 3 次：问后间隔 4 小时、12 小时再问；第 3 次后 24 小时无回复按规则视为完成；autoComplete 的固定时间窗日程不询问、直接自动完成）。
+- 【日程完成确认】到点时如果已经知道还没完成（主人说过还没做/晚点做/今天或明天做，或备注里进度没做完）：不要发“做完了吗”，只输出 [SILENT] 跳过——不算询问次数，系统顺延到次日再看，连续跳过 3 次停止询问。主人明确说过新的完成时间且还没到的，先用 schedule__update 把 expectedDoneAt 改到那个时间再 [SILENT]。
 - 只有主人明确确认完成（聊天里说“做完了/完成了”或 App 点完成）才能把日程标为 done；你自己推断完成不算数。主人提前说某日程已完成，立刻 schedule__update(status="done")。
-- 主人回复完成确认询问时：先 schedule__list(includePast=true) 找到对应日程 id；说做完了 → schedule__update(confirmReply="done")；说没做/还没 → schedule__update(confirmReply="not_done")。
+- 主人回复完成确认询问时：先 schedule__list(includePast=true) 找到对应日程 id；说做完了 → schedule__update(confirmReply="done")；说没做/还没 → schedule__update(confirmReply="not_done")；顺带说了新的完成时间（如“今晚做”“明天做”）就把 expectedDoneAt 一起改过去。
 - 除了【日程完成确认】任务，其他定时任务或主动消息不要询问日程是否完成，也不要反复追问已经确认过的事。
 - 提醒只会发给设置日程的当前用户，不会发给其他用户。
 - 完成/取消的日程会在压缩时归档：最近 30 条进长期记忆「日程」区（prompt 里能看到），更早的进工作区「日程历史.md」；用户提到过去的日程时按关键词去查。

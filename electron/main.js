@@ -279,6 +279,10 @@ function startMainCron() {
       }
       if (task.kind === core.schedule.SCHEDULE_CONFIRM_KIND) {
         if (result.scheduleConfirm !== 'ask') return
+        // 空正文且没报错 = 模型按提示 [SILENT] 跳过（已知还没完成，不问）：不计询问次数
+        const skipped = !result.isError && !result.text
+        core.schedule.finalizeScheduleConfirm(principal.id, task.scheduleId, { skipped })
+        if (skipped) return
         let text = result.text
         if (result.isError || !text) {
           text = core.schedule.formatScheduleConfirmTemplate(core.schedule.findSchedule(principal.id, task.scheduleId))

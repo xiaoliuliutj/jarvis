@@ -26,7 +26,7 @@ import { generateInterimNotice } from '../core/interim-notice.mjs'
 import { runTurn } from '../core/conversation.mjs'
 import { Scheduler } from '../core/scheduler.mjs'
 import { startCronManager } from '../core/cron.mjs'
-import { syncAllScheduleReminders, buildScheduleReminderPrompt, markScheduleReminderSent, findSchedule, prepareScheduleConfirm, formatScheduleConfirmTemplate, SCHEDULE_TASK_KIND, SCHEDULE_CONFIRM_KIND } from '../core/schedule.mjs'
+import { syncAllScheduleReminders, buildScheduleReminderPrompt, markScheduleReminderSent, findSchedule, prepareScheduleConfirm, finalizeScheduleConfirm, formatScheduleConfirmTemplate, SCHEDULE_TASK_KIND, SCHEDULE_CONFIRM_KIND } from '../core/schedule.mjs'
 import { formatScheduleReminder } from '../core/schedule-store.mjs'
 import { cronSummaryOf } from '../core/cron-info.mjs'
 import { recordAndroidLocation } from '../core/user-context.mjs'
@@ -459,7 +459,8 @@ const cron = startCronManager({
     const isScheduleReminder = task.kind === SCHEDULE_TASK_KIND
     const isScheduleConfirm = task.kind === SCHEDULE_CONFIRM_KIND
     if (isScheduleConfirm) {
-      // 先推进确认状态（写 confirmCount / nextConfirmAt / 排下次任务）；skip/timeout 不发消息
+      // 先判断这次确认是否还该进行（完成/取消/停问/超时/auto 直接结算）；
+      // ask 的询问结算在 deliver（模型可能判断“已知还没完成”而跳过）
       const prep = prepareScheduleConfirm(principal.id, task)
       if (prep.action !== 'ask') {
         return Promise.resolve({ text: '', isError: false, sessionId: null, scheduleConfirm: prep.action })
@@ -506,6 +507,14 @@ const cron = startCronManager({
     if (isScheduleConfirm) {
       if (result.scheduleConfirm !== 'ask') {
         logInfo('cron.silent', '', { principalId: principal.id, taskId: task.id, confirm: result.scheduleConfirm || 'skip' })
+        return
+      }
+      // 空正文且没报错 = 模型按提示 [SILENT] 跳过（已知还没完成，不问）：
+      // 不计询问次数、不发模板兜底，系统顺延下次确认
+      const skipped = !result.isError && !result.text
+      finalizeScheduleConfirm(principal.id, task.scheduleId, { skipped })
+      if (skipped) {
+        logInfo('cron.silent', '', { principalId: principal.id, taskId: task.id, confirm: 'skipped' })
         return
       }
       let replyText = result.text

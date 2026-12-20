@@ -4,12 +4,14 @@
  * 每条活着的日程在 crons.json 里对应两类内部一次性任务（cron__list / App 等用户可见列表会过滤掉）：
  *   1. kind='schedule_reminder'：到点前提醒一次
  *      { id: 'schedule-reminder:<scheduleId>', schedule: { at, maxLateMs }, prompt }
- *   2. kind='schedule_confirm'：到了预计完成时间，询问主人是否完成（闭环）
+ *   2. kind='schedule_confirm'：到了预计完成时间，确认主人是否完成（闭环）
  *      { id: 'schedule-confirm:<scheduleId>', schedule: { at, maxLateMs }, prompt }
- *      同一日程只有这一条确认链：最多问 MAX_CONFIRM_ASKS 次，间隔 4h / 12h；
- *      第 3 次后 24h 仍无回复 → 按规则视为完成（由 bridge/electron 的
- *      prepareScheduleConfirm 走 markConfirmTimeout）。主人确认完成/取消/改期
- *      都会重建或撤掉这条任务。
+ *      同一日程只有这一条确认链：到点先让模型判断——已经知道还没完成
+ *      （主人说过还没做/改到某时做，或备注里进度没做完）就静默跳过、不发询问，
+ *      不计询问次数，顺延到次日 10:00 再看，连续跳过 MAX_CONFIRM_SKIPS 次停止询问；
+ *      否则最多问 MAX_CONFIRM_ASKS 次，间隔 4h / 12h；第 3 次后 24h 仍无回复 →
+ *      按规则视为完成（由 bridge/electron 的 prepareScheduleConfirm 走
+ *      markConfirmTimeout）。主人确认完成/取消/改期都会重建或撤掉这条任务。
  *      固定时间窗日程（autoComplete=true，如演出/会议/乘车）：这条任务在
  *      expectedDoneAt（结束时间）触发后直接自动完成（markAutoCompleted），不询问。
  *
@@ -28,6 +30,10 @@ export const SCHEDULE_GRACE_MS = 15 * 60 * 1000
 
 // ── 完成确认节奏（默认值，可按需调） ───────────────────────────────────────
 export const MAX_CONFIRM_ASKS = 3
+// 到点确认时已知还没完成 → 跳过不发询问；连续跳过上限，超过就停止询问
+export const MAX_CONFIRM_SKIPS = 3
+// 跳过后的下次检查：次日这个钟点（本地时间）
+export const CONFIRM_SKIP_DEFER_HOUR = 10
 // 第 1 次询问后等 4 小时再问第 2 次；第 2 次后等 12 小时再问第 3 次
 export const CONFIRM_INTERVAL_AFTER_ASK_MS = [4 * 3600_000, 12 * 3600_000]
 // 第 3 次询问后 24 小时仍无回复 → 按规则视为完成
@@ -110,6 +116,16 @@ export function computeNextConfirmAtMs(schedule, nowMs = Date.now()) {
   return shiftOutOfQuietHours(nowMs + interval)
 }
 
+/**
+ * 已知还没完成被跳过后的下次确认时间（毫秒）：次日 CONFIRM_SKIP_DEFER_HOUR 点。
+ */
+export function computeSkippedConfirmAtMs(nowMs = Date.now()) {
+  const d = new Date(nowMs)
+  d.setDate(d.getDate() + 1)
+  d.setHours(CONFIRM_SKIP_DEFER_HOUR, 0, 0, 0)
+  return d.getTime()
+}
+
 /** 建任务时存的固定提醒 prompt（到点触发时还会用最新状态重建，见 core/schedule.mjs）。 */
 export function buildScheduleReminderPromptBase(schedule) {
   return [
@@ -124,7 +140,7 @@ export function buildScheduleReminderPromptBase(schedule) {
 export function buildScheduleConfirmPromptBase(schedule) {
   const expected = schedule.expectedDoneAt ? new Date(schedule.expectedDoneAt).toLocaleString('zh-CN', { hour12: false }) : ''
   return [
-    '【日程完成确认】到了日程的预计完成时间，请用符合人设的语气简短询问主人这件事做完了没有。',
+    '【日程完成确认】到了日程的预计完成时间：如果已经知道还没完成就不要问（只输出 [SILENT]），否则用符合人设的语气简短询问主人这件事做完了没有。',
     `日程：${schedule.title}`,
     expected ? `预计完成：${expected}` : '',
   ].filter(Boolean).join('\n')
@@ -163,12 +179,10 @@ export function buildConfirmTask(schedule, now = Date.now()) {
   if (!schedule || !['pending', 'unconfirmed'].includes(schedule.status)) return null
   if (schedule.confirmStoppedAt || schedule.confirmSource === 'legacy') return null
   const count = Number(schedule.confirmCount) || 0
-  let plannedAt
-  if (count <= 0) {
-    plannedAt = computeFirstConfirmAtMs(schedule)
-  } else {
-    plannedAt = Date.parse(schedule.nextConfirmAt || '')
-    if (!Number.isFinite(plannedAt)) plannedAt = computeNextConfirmAtMs(schedule, now)
+  // nextConfirmAt 优先：跳过确认时 confirmCount 还是 0，但下次时间是顺延后的
+  let plannedAt = Date.parse(schedule.nextConfirmAt || '')
+  if (!Number.isFinite(plannedAt)) {
+    plannedAt = count <= 0 ? computeFirstConfirmAtMs(schedule) : computeNextConfirmAtMs(schedule, now)
   }
   if (!Number.isFinite(plannedAt)) return null
   // 错过时间也按 now 立即处理（不要卡死在已过去的时间点上反复重建）

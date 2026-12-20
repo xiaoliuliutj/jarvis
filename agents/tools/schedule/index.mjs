@@ -84,7 +84,7 @@ server.tool(
 
 server.tool(
   'schedule__update',
-  '修改当前用户自己的日程。修改时间或预计完成时间后会重新等待提醒与确认。只有主人明确确认完成时才能标 done（聊天里说“做完了”→ confirmReply="done"，App 里点完成同理），你不能自己推断完成；主人说“没做/还没”→ confirmReply="not_done"。可在 outcome 里记一句结果；不要为此写长期记忆。',
+  '修改当前用户自己的日程。修改时间或预计完成时间后会重新等待提醒与确认（按新的预计完成时间重新开始确认链）。只有主人明确确认完成时才能标 done（聊天里说“做完了”→ confirmReply="done"，App 里点完成同理），你不能自己推断完成；主人说“没做/还没”→ confirmReply="not_done"；主人说了新的完成时间（如“今晚做”“明天做”）就把 expectedDoneAt 一起改过去。可在 outcome 里记一句结果；不要为此写长期记忆。',
   {
     id: z.string().describe('日程 id，先用 schedule__list 查看'),
     title: z.string().optional(),
