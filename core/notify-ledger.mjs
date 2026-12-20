@@ -176,6 +176,9 @@ export function parseTransaction(event) {
   const text = [title, body].filter(Boolean).join(' ').trim()
   if (!text) return null
   if (/验证码|校验码/.test(text)) return null
+  // 账单提醒 / 待还通知不是实际花销（例：京东白条「本期账单待还760.03元，自动扣款日12月23日」），不入账
+  if (/(待还|应还|需还|本期账单|账单金额|最低还款)/.test(text)
+    && /(自动扣款日|还款日|账单|分期|白条|花呗|信用卡|年化费率)/.test(text)) return null
   if (!/(支付|付款|收款|到账|消费|交易|扣款|转账|入账|退款|退货|支出)/.test(text)) return null
   const money = parseMoney(text)
   if (!money) return null
