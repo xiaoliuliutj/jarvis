@@ -43,7 +43,10 @@ export const REMINDER_CONFIRM_COOLDOWN_MS = 30 * 60_000
 // 模型估不出预计耗时时的兜底：1 小时
 export const DEFAULT_ESTIMATED_MINUTES = 60
 const CONFIRM_QUIET_START = 23
-const CONFIRM_QUIET_END = 7
+// 07:00–08:00 是起床问候（wake-greeting）的随机触发窗口，安静时段顺延到 08:30 再结束，
+// 避免日程完成确认和起床问候一前一后发出，看起来像「连续两次早安」
+const CONFIRM_QUIET_END_HOUR = 8
+const CONFIRM_QUIET_END_MINUTE = 30
 
 export function isScheduleReminderTask(task) {
   return !!task && (task.kind === SCHEDULE_TASK_KIND || String(task.id || '').startsWith(TASK_PREFIX))
@@ -65,17 +68,18 @@ export function scheduleConfirmTaskId(scheduleId) {
   return `${CONFIRM_PREFIX}${scheduleId}`
 }
 
-/** 询问落在 23:00–07:00 就顺延到 07:00，避免半夜追问。 */
+/** 询问落在 23:00–08:30 就顺延到 08:30：避免半夜追问，也避开 07:00–08:00 的起床问候窗口。 */
 function shiftOutOfQuietHours(ms) {
   const d = new Date(ms)
-  const h = d.getHours()
-  if (h >= CONFIRM_QUIET_START) {
+  const minutesOfDay = d.getHours() * 60 + d.getMinutes()
+  const quietEndMinutes = CONFIRM_QUIET_END_HOUR * 60 + CONFIRM_QUIET_END_MINUTE
+  if (minutesOfDay >= CONFIRM_QUIET_START * 60) {
     d.setDate(d.getDate() + 1)
-    d.setHours(CONFIRM_QUIET_END, 0, 0, 0)
+    d.setHours(CONFIRM_QUIET_END_HOUR, CONFIRM_QUIET_END_MINUTE, 0, 0)
     return d.getTime()
   }
-  if (h < CONFIRM_QUIET_END) {
-    d.setHours(CONFIRM_QUIET_END, 0, 0, 0)
+  if (minutesOfDay < quietEndMinutes) {
+    d.setHours(CONFIRM_QUIET_END_HOUR, CONFIRM_QUIET_END_MINUTE, 0, 0)
     return d.getTime()
   }
   return ms
@@ -83,7 +87,7 @@ function shiftOutOfQuietHours(ms) {
 
 /**
  * 首次确认询问时间（毫秒）：
- *   max(预计完成时间, 提醒时间 + 30 分钟冷却)，再避开 23:00–07:00。
+ *   max(预计完成时间, 提醒时间 + 30 分钟冷却)，再避开 23:00–08:30。
  * 固定时间窗日程（autoComplete=true）不询问：直接在 expectedDoneAt 自动完成，
  * 不避让安静时段（静默完成，不打扰主人）。
  */

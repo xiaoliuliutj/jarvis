@@ -92,6 +92,7 @@ export function buildScheduleConfirmPrompt(principalId, scheduleId, { attempt } 
     '先判断（结合最近对话和备注）：如果你已经知道这件事还没完成——比如主人说过还没做/晚点做/今天或明天做，或备注里写着进度没做完——就不要发“做完了吗”的询问，只输出 [SILENT]（不要附带其他文字），系统会顺延下次检查。',
     `如果主人明确说过新的完成时间、且那个时间还没到，先调用 schedule__update(id="${schedule.id}", expectedDoneAt="新的完成时间") 把预计完成时间改过去（没具体钟点就取当天 22:00），再只输出 [SILENT]。`,
     '如果不确定是否已经完成，就用符合你人设的语气、自然简短地问主人这件事做完了没有（1-2 句，口语化，不用 Markdown，不要列清单）。',
+    '不要用「早安」「早上好」「晚安」这类问候语或时段寒暄开头，直接说日程的事（避免和起床问候、睡前道别撞车，看起来像重复发了问候）。',
     `这是第 ${Math.min(askNo, MAX_CONFIRM_ASKS)}/${MAX_CONFIRM_ASKS} 次询问。本轮只负责询问或跳过，不要自己把日程标为完成。`,
     `主人回复时：说做完了/完成了 → 调用 schedule__update(id="${schedule.id}", confirmReply="done")；说没做/还没 → 调用 schedule__update(id="${schedule.id}", confirmReply="not_done")。`,
   ].filter(Boolean).join('\n')

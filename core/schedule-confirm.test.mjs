@@ -18,6 +18,7 @@ import {
 } from './schedule.mjs'
 import {
   scheduleConfirmTaskId,
+  computeFirstConfirmAtMs,
   MAX_CONFIRM_SKIPS,
   MAX_CONFIRM_ASKS,
 } from './schedule-cron.mjs'
@@ -193,4 +194,44 @@ test('询问成功后跳过计数清零；问满 3 次后再触发走超时视�
     assert.equal(done.status, 'done')
     assert.equal(done.confirmSource, 'timeout')
   } finally { cleanup(pid) }
+})
+
+test('首次确认避开起床问候窗口：07:00 顺延到 08:30', () => {
+  const expected = new Date()
+  expected.setHours(7, 0, 0, 0)
+  const start = new Date(expected.getTime() - 3600_000)
+  const at = new Date(computeFirstConfirmAtMs({
+    startAt: start.toISOString(),
+    expectedDoneAt: expected.toISOString(),
+  }))
+  assert.equal(at.getDate(), expected.getDate())
+  assert.equal(at.getHours(), 8)
+  assert.equal(at.getMinutes(), 30)
+})
+
+test('首次确认落在深夜：23:00 之后顺延到次日 08:30', () => {
+  const expected = new Date()
+  expected.setHours(23, 30, 0, 0)
+  const start = new Date(expected.getTime() - 3600_000)
+  const at = new Date(computeFirstConfirmAtMs({
+    startAt: start.toISOString(),
+    expectedDoneAt: expected.toISOString(),
+  }))
+  const nextDay = new Date(expected)
+  nextDay.setDate(nextDay.getDate() + 1)
+  assert.equal(at.getDate(), nextDay.getDate())
+  assert.equal(at.getHours(), 8)
+  assert.equal(at.getMinutes(), 30)
+})
+
+test('白天的确认时间不会被顺延', () => {
+  const expected = new Date()
+  expected.setHours(15, 0, 0, 0)
+  const start = new Date(expected.getTime() - 3600_000)
+  const at = new Date(computeFirstConfirmAtMs({
+    startAt: start.toISOString(),
+    expectedDoneAt: expected.toISOString(),
+  }))
+  assert.equal(at.getHours(), 15)
+  assert.equal(at.getMinutes(), 0)
 })
