@@ -6,6 +6,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -13,8 +14,10 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.service.notification.NotificationListenerService;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -72,8 +75,9 @@ public class NotifyService extends Service {
     private static final List<NotifItem> history = new ArrayList<>();
 
     private volatile boolean running = false;
-    private volatile Socket socket = null;
+    private static volatile Socket socket = null;
     private static volatile OutputStream wsOut = null;
+    private static volatile long lastInboundAt = 0;
     private Thread worker = null;
     private SharedPreferences prefs;
 
@@ -293,6 +297,15 @@ public class NotifyService extends Service {
 
         scheduleWatchdog();
         startWorker();
+        // 看门狗/启动时顺便重试补发积压的手机端事件
+        try { flushPendingDeviceEvents(this); } catch (Exception ignored) {}
+        // 看门狗拉起服务时，如果通知监听已授权但没真正连上（升级/被系统解绑），主动请求重绑
+        try {
+            if (TicketNotificationListener.isEnabled(this) && !TicketNotificationListener.isConnected()) {
+                NotificationListenerService.requestRebind(new ComponentName(this, TicketNotificationListener.class));
+            }
+        } catch (Exception ignored) {
+        }
         return START_STICKY;
     }
 
@@ -474,7 +487,8 @@ public class NotifyService extends Service {
         }
     }
 
-    private void closeSocket() {
+    private static void closeSocket() {
+        wsOut = null;
         Socket current = socket;
         socket = null;
         if (current != null) {
@@ -536,6 +550,7 @@ public class NotifyService extends Service {
             if (!status.contains(" 101 ")) {
                 throw new IOException("websocket handshake failed");
             }
+            lastInboundAt = System.currentTimeMillis();
 
             // 连接恢复后先补拉；第一轮只记录游标，不会把全部旧消息弹出来。
             try { syncMissed(true); } catch (Exception ignored) {}
@@ -552,6 +567,7 @@ public class NotifyService extends Service {
                     throw new IOException("websocket idle timeout");
                 }
                 if (b0 < 0) throw new EOFException();
+                lastInboundAt = System.currentTimeMillis();
                 int b1 = in.read();
                 if (b1 < 0) throw new EOFException();
 
@@ -590,6 +606,8 @@ public class NotifyService extends Service {
                 }
                 if (opcode == 0x9) {
                     sendFrame(out, 0xA, payload);
+                    // 服务端每 25 秒 ping 一次：顺便重试补发积压的手机端事件（防止单次发送失败后一直卡在队列）
+                    try { flushPendingDeviceEvents(NotifyService.this); } catch (Exception ignored) {}
                     continue;
                 }
                 if (opcode == 0xA) {
@@ -645,8 +663,25 @@ public class NotifyService extends Service {
 
     /** 把队列里的手机端事件通过当前 WebSocket 发给 Bridge；没连着就留着等下次重连再发。 */
     public static boolean flushPendingDeviceEvents(Context context) {
+        // 通知监听/短信广播/看门狗都在主线程回调：主线程不能做 socket 写，
+        // 直接写会抛 NetworkOnMainThreadException，被 sendJson 吞掉表现成「发送失败」。
+        // 主线程调用一律切到后台线程再发。
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            final Context app = context.getApplicationContext();
+            Thread t = new Thread(() -> flushPendingDeviceEvents(app), "jarvis-device-event-flush");
+            t.setDaemon(true);
+            t.start();
+            return false;
+        }
         synchronized (DEVICE_EVENT_LOCK) {
             if (wsOut == null) return false;
+            // 写成功不等于对面收到：连接可能已经半死（服务端早断了，本端没感知），
+            // 数据写进 TCP 缓冲会被当成发送成功、事件被误删。
+            // 服务端每 25 秒 ping 一次，最近 60 秒内收到过服务端数据才算连接还活着。
+            if (System.currentTimeMillis() - lastInboundAt > 60_000L) {
+                closeSocket();
+                return false;
+            }
             try {
                 SharedPreferences sp = context.getSharedPreferences("jarvis", Context.MODE_PRIVATE);
                 JSONArray queue = new JSONArray(sp.getString("pendingDeviceEvents", "[]"));
@@ -664,7 +699,11 @@ public class NotifyService extends Service {
                     payload.put("title", ev.optString("title", ""));
                     payload.put("text", ev.optString("text", ""));
                     payload.put("at", ev.optLong("at", System.currentTimeMillis()));
-                    if (!sendJson(payload.toString())) remaining.put(ev);
+                    if (!sendJson(payload.toString())) {
+                        remaining.put(ev);
+                        // 写失败说明这条连接已经不可用了：主动关掉，让 worker 立即重连并在重连时补发
+                        try { closeSocket(); } catch (Exception ignored) {}
+                    }
                 }
                 sp.edit().putString("pendingDeviceEvents", remaining.toString()).apply();
                 return remaining.length() == 0;
@@ -741,7 +780,8 @@ public class NotifyService extends Service {
                 sb.append("短信权限：").append(SmsHelper.hasPermission(this) ? "已开启" : "未开启").append("\n");
                 sb.append("短信到达推送：").append(checkSelfPermission(android.Manifest.permission.RECEIVE_SMS) == android.content.pm.PackageManager.PERMISSION_GRANTED ? "已开启" : "未开启").append("\n");
                 sb.append("定位权限：").append(LocationHelper.hasPermission(this) ? "已开启" : "未开启").append("\n");
-                sb.append("后台通知服务：").append(serviceRunning ? "运行中" : "未运行");
+                sb.append("后台通知服务：").append(serviceRunning ? "运行中" : "未运行").append("\n");
+                sb.append(TicketNotificationListener.getDebugSummary(this));
                 resultText = sb.toString();
                 ok = true;
             } catch (Exception e) {

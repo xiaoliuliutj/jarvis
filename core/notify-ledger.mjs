@@ -152,7 +152,7 @@ const CATEGORY_RULES = [
   { category: '交通出行', detail: '自驾', notify: true, re: /加油|中石化|中石油|中国石化|中国石油|高速|ETC|停车|充电桩|特来电|星星充电/ },
   { category: '交通出行', detail: '门票/旅游', notify: true, re: /景区|门票|景点|旅游|博物馆|乐园|迪士尼|环球影城/ },
   { category: '交通出行', detail: '公共交通', notify: false, re: /地铁|公交|一卡通|交通联合|共享单车|哈啰单车|青桔|摩拜/ },
-  { category: '餐饮', detail: '外卖/餐饮', notify: false, re: /外卖|美团|饿了么|餐饮|餐厅|饭店|食堂|肯德基|麦当劳|汉堡|咖啡|星巴克|瑞幸|奶茶|蜜雪|喜茶|霸王茶姬|烧烤|火锅|小吃|面馆|快餐|烘焙|蛋糕|便利店|水果|生鲜|买菜|叮咚|盒马/ },
+  { category: '餐饮', detail: '外卖/餐饮', notify: false, re: /外卖|美团|饿了么|餐饮|餐厅|饭店|食堂|肯德基|麦当劳|汉堡|咖啡|星巴克|瑞幸|奶茶|蜜雪|喜茶|霸王茶姬|烧烤|火锅|小吃|面馆|快餐|烘焙|蛋糕|便利店|水果|生鲜|买菜|叮咚|盒马|麻辣烫|米线|螺蛳粉|麻辣香锅|冒菜|黄焖鸡|沙县|拉面|饺子|包子|煎饼|炸鸡|烤串|串串|卤味|凉皮|肉夹馍|盖饭|大排档|酸菜鱼|烤鱼|日料|寿司|披萨|意面|牛排/ },
   { category: '购物', detail: '购物', notify: false, re: /京东|淘宝|天猫|拼多多|唯品会|抖音|得物|苏宁|超市|百货|沃尔玛|永辉|山姆|宜家|名创优品/ },
   { category: '娱乐', detail: '娱乐', notify: false, re: /电影|影城|影院|KTV|游戏|Steam|会员|爱奇艺|腾讯视频|优酷|网易云|QQ音乐|演出|大麦|猫眼|剧本杀/ },
   { category: '医疗', detail: '医疗', notify: false, re: /医院|药店|药房|大药房|挂号|体检|诊所|医药/ },
@@ -487,6 +487,21 @@ export function listLedgerEntries(principalId, { month = '', category = '', keyw
 
 // ── 文本格式化（工具 / 脚本共用） ────────────────────────────────────────────
 
+/** 这笔钱的来源标签（支付通知 App / 银行短信 / 手动），对账用。 */
+export function entrySourceLabels(entry) {
+  const labels = []
+  for (const s of entry?.sources || []) {
+    let label = ''
+    if (s.kind === 'sms_received') label = '银行短信'
+    else if (s.kind === 'payment_notification') label = s.app || '支付通知'
+    else if (s.kind === 'manual') label = '手动'
+    else label = s.app || s.kind || ''
+    if (label && !labels.includes(label)) labels.push(label)
+  }
+  if (!labels.length && entry?.channelLabel) labels.push(entry.channelLabel)
+  return labels
+}
+
 export function formatEntryLine(e) {
   const d = new Date(e.time)
   const md = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -494,7 +509,9 @@ export function formatEntryLine(e) {
   const cat = [e.category || '其他', e.detail].filter(Boolean).join('/')
   const label = e.merchant || e.channelLabel || '—'
   const note = e.note ? `（${e.note}）` : ''
-  return `[${e.id}] ${md} ${dir} ¥${Number(e.amount).toFixed(2)} · ${cat} · ${label}${note}`
+  const sources = entrySourceLabels(e)
+  const srcText = sources.length ? ` · 来源:${sources.join('+')}` : ''
+  return `[${e.id}] ${md} ${dir} ¥${Number(e.amount).toFixed(2)} · ${cat} · ${label}${note}${srcText}`
 }
 
 export function formatSummaryText(summary, { month = '', budget = null } = {}) {

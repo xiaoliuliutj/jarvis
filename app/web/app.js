@@ -2989,6 +2989,19 @@
     if (Number.isNaN(d.getTime())) return ''
     return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
   }
+  function ledgerSourceLabels(e) {
+    const labels = []
+    for (const s of (e.sources || [])) {
+      let label = ''
+      if (s.kind === 'sms_received') label = '银行短信'
+      else if (s.kind === 'payment_notification') label = s.app || '支付通知'
+      else if (s.kind === 'manual') label = '手动'
+      else label = s.app || s.kind || ''
+      if (label && !labels.includes(label)) labels.push(label)
+    }
+    if (!labels.length && e.channelLabel) labels.push(e.channelLabel)
+    return labels
+  }
 
   async function loadLedger() {
     const token = ++ledgerReqToken
@@ -3114,7 +3127,7 @@
         sub.textContent = [
           ledgerShortTime(e.time),
           [e.category, e.detail].filter(Boolean).join('/'),
-          e.channelLabel,
+          ledgerSourceLabels(e).join(' + '),
           e.note,
         ].filter(Boolean).join(' · ')
         main.append(title, sub)

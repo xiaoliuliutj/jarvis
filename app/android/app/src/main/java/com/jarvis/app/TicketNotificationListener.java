@@ -11,14 +11,18 @@ import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -78,9 +82,20 @@ public class TicketNotificationListener extends NotificationListenerService {
     };
     private static final long DEDUPE_WINDOW_MS = 6 * 3600_000L;
 
+    /** 监听服务是否真正连上了系统（与「通知使用权已授权」是两回事）。 */
+    private static volatile boolean connected = false;
+    private static volatile long lastConnectedAt = 0;
+    private static volatile long lastDisconnectedAt = 0;
+
+    public static boolean isConnected() {
+        return connected;
+    }
+
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
+        connected = true;
+        lastConnectedAt = System.currentTimeMillis();
         try {
             NotifyService.flushPendingDeviceEvents(this);
         } catch (Exception ignored) {
@@ -90,6 +105,8 @@ public class TicketNotificationListener extends NotificationListenerService {
     @Override
     public void onListenerDisconnected() {
         super.onListenerDisconnected();
+        connected = false;
+        lastDisconnectedAt = System.currentTimeMillis();
         try {
             NotificationListenerService.requestRebind(new ComponentName(this, TicketNotificationListener.class));
         } catch (Exception ignored) {
@@ -105,36 +122,51 @@ public class TicketNotificationListener extends NotificationListenerService {
             String mailApp = MAIL_APP_LABELS.get(pkg);
             String paymentApp = PAYMENT_APP_LABELS.get(pkg);
             if (ticketApp == null && mailApp == null && paymentApp == null) return;
+            String appLabel = mailApp != null ? mailApp : (ticketApp != null ? ticketApp : paymentApp);
 
             Notification n = sbn.getNotification();
             if (n == null || n.extras == null) return;
-            // 跳过常驻通知（抢票进度条之类会频繁刷新）
-            if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) return;
-            // 票务/支付只认单条通知；邮件 App 的汇总通知（「N 封新邮件」）也算新邮件触发
-            if (mailApp == null && (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
+            boolean ongoing = (n.flags & Notification.FLAG_ONGOING_EVENT) != 0;
+            boolean summaryFlag = (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
 
             String title = charSeqText(n.extras.getCharSequence(Notification.EXTRA_TITLE));
             String body = extractBody(n.extras);
             String full = (title + "\n" + body).trim();
-            if (full.isEmpty()) return;
+
+            // 调试留痕：白名单 App 的通知（最多最近 8 条）记在本地，android_app_status 可以查看
+            if (ongoing) {
+                recordNotificationDebug(this, appLabel, pkg, title, body, true, summaryFlag, "skip:ongoing");
+                return;
+            }
+            if (full.isEmpty()) {
+                recordNotificationDebug(this, appLabel, pkg, title, body, false, summaryFlag, "skip:empty");
+                return;
+            }
+            // 票务只认单条通知；支付/邮件允许汇总通知通过严格关键词过滤（有些 App 只有一条汇总通知）
+            if (mailApp == null && paymentApp == null && summaryFlag) {
+                recordNotificationDebug(this, appLabel, pkg, title, body, false, true, "skip:summary");
+                return;
+            }
 
             String kind = null;
-            String appLabel = null;
             if (mailApp != null) {
                 kind = "email_notification";
-                appLabel = mailApp;
             } else if (ticketApp != null && looksLikeTicket(pkg, full)) {
                 kind = "ticket_notification";
-                appLabel = ticketApp;
             }
             if (kind == null && paymentApp != null && looksLikePayment(pkg, full)) {
                 kind = "payment_notification";
-                appLabel = paymentApp;
             }
-            if (kind == null) return;
+            if (kind == null) {
+                recordNotificationDebug(this, appLabel, pkg, title, body, false, summaryFlag, "filtered");
+                return;
+            }
 
             String signature = signatureOf(pkg, full);
-            if (isDuplicate(this, signature)) return;
+            if (isDuplicate(this, signature)) {
+                recordNotificationDebug(this, appLabel, pkg, title, body, false, summaryFlag, "dup");
+                return;
+            }
 
             long now = System.currentTimeMillis();
             JSONObject event = new JSONObject();
@@ -146,6 +178,7 @@ public class TicketNotificationListener extends NotificationListenerService {
             event.put("text", body.isEmpty() ? title : body);
             event.put("at", now);
 
+            recordNotificationDebug(this, appLabel, pkg, title, body, false, summaryFlag, "accepted:" + kind);
             NotifyService.queueDeviceEvent(this, event);
             NotifyService.flushPendingDeviceEvents(this);
         } catch (Exception ignored) {
@@ -257,6 +290,92 @@ public class TicketNotificationListener extends NotificationListenerService {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    // ── 通知监听诊断（本地留痕，只记白名单 App，最多 8 条） ──────────────────
+
+    private static final Object DEBUG_LOCK = new Object();
+
+    private static String cutText(String s, int max) {
+        if (s == null) return "";
+        String v = s.replace('\n', ' ').replace('\r', ' ').trim();
+        return v.length() > max ? v.substring(0, max) + "…" : v;
+    }
+
+    private static String timeText(long ts) {
+        try {
+            return new SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(new Date(ts));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void recordNotificationDebug(Context ctx, String app, String pkg, String title, String text,
+                                                 boolean ongoing, boolean summary, String verdict) {
+        synchronized (DEBUG_LOCK) {
+            try {
+                SharedPreferences sp = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE);
+                JSONArray arr;
+                try {
+                    arr = new JSONArray(sp.getString("notifDebug", "[]"));
+                } catch (Exception e) {
+                    arr = new JSONArray();
+                }
+                JSONObject o = new JSONObject();
+                o.put("ts", System.currentTimeMillis());
+                o.put("app", app == null ? "" : app);
+                o.put("pkg", pkg == null ? "" : pkg);
+                o.put("title", cutText(title, 60));
+                o.put("text", cutText(text, 160));
+                o.put("flags", ((ongoing ? "ongoing " : "") + (summary ? "summary" : "")).trim());
+                o.put("verdict", verdict == null ? "" : verdict);
+                arr.put(o);
+                while (arr.length() > 8) arr.remove(0);
+                sp.edit().putString("notifDebug", arr.toString()).apply();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** 供 android_app_status 输出：监听连接状态 + 待发队列 + 最近白名单通知及处理结果。 */
+    public static String getDebugSummary(Context ctx) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("监听服务连接：").append(connected ? "已连接" : "未连接");
+        if (lastConnectedAt > 0) sb.append("（最近连接 ").append(timeText(lastConnectedAt)).append("）");
+        if (lastDisconnectedAt > 0) sb.append("（最近断开 ").append(timeText(lastDisconnectedAt)).append("）");
+        sb.append("\n");
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE);
+            int pending = 0;
+            try {
+                pending = new JSONArray(sp.getString("pendingDeviceEvents", "[]")).length();
+            } catch (Exception ignored) {
+            }
+            sb.append("待发事件队列：").append(pending).append(" 条\n");
+            JSONArray arr;
+            try {
+                arr = new JSONArray(sp.getString("notifDebug", "[]"));
+            } catch (Exception e) {
+                arr = new JSONArray();
+            }
+            if (arr.length() == 0) {
+                sb.append("最近白名单通知：无记录");
+            } else {
+                sb.append("最近白名单通知（最新在前）：");
+                for (int i = arr.length() - 1; i >= 0; i--) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String flags = o.optString("flags", "");
+                    sb.append("\n- ").append(timeText(o.optLong("ts", 0)))
+                            .append(" [").append(o.optString("app", "")).append("] ")
+                            .append(o.optString("verdict", ""));
+                    if (!flags.isEmpty()) sb.append("（").append(flags).append("）");
+                    sb.append("：").append(o.optString("title", "")).append(" | ").append(o.optString("text", ""));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return sb.toString();
     }
 
     /** 系统「通知使用权」里是否已勾选 Jarvis。 */
