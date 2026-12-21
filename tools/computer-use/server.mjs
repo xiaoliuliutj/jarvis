@@ -1,11 +1,13 @@
 // Jarvis Computer Use — Playwright 驱动的浏览器/页面级 computer use 服务
 // 用系统 Edge + 持久化 profile，元素级操作（不靠坐标猜）
+// 默认无头模式（后台静默操作、不弹窗口）；需要肉眼调试时设 COMPUTER_USE_HEADED=1
 // 本喵(或其他本地进程)通过 POST http://127.0.0.1:9379/cmd 调用
 import http from 'http';
 import { chromium } from 'playwright-core';
 
 const PORT = 9379;
 const PROFILE = 'E:/Jarvis/tools/computer-use/profile';
+const HEADLESS = process.env.COMPUTER_USE_HEADED !== '1';
 
 let context = null;
 let page = null;
@@ -14,9 +16,8 @@ async function ensure() {
   if (!context) {
     context = await chromium.launchPersistentContext(PROFILE, {
       channel: 'msedge',
-      headless: false,
-      viewport: null,
-      args: ['--start-maximized'],
+      headless: HEADLESS,
+      viewport: { width: 1440, height: 900 },
     });
     const pages = context.pages();
     page = pages[0] || await context.newPage();
