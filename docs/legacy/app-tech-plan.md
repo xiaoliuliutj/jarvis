@@ -1,5 +1,8 @@
 # Jarvis App 技术实现方案 v1
 
+> 已归档（2026-12-22）：App 早期技术实现方案 v1（P0/P1/P2 规划）；当前实现见 app/README.md、REQUIREMENTS.md。
+
+
 > 配合《Jarvis App 产品方案 v1》
 > 当前阶段：App 仅测试/备用；微信是正常使用主渠道、天然 owner。
 > 目标：先落地 P0（会话、设置、工具、用量、媒体、存储/API），P1/P2 再补原生 SDK 与完整音视频。
