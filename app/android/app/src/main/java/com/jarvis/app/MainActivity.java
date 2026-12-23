@@ -86,11 +86,11 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("jarvis", MODE_PRIVATE);
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#123b2f"));
+        root.setBackgroundColor(Color.parseColor("#ededed"));
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setBackgroundColor(Color.parseColor("#f7f5ef"));
+        content.setBackgroundColor(Color.parseColor("#ededed"));
 
         setupPanel = buildSetupPanel();
         setupPanel.setVisibility(View.GONE);
@@ -235,7 +235,7 @@ public class MainActivity extends Activity {
 
     private FrameLayout buildSplash() {
         FrameLayout splash = new FrameLayout(this);
-        splash.setBackgroundColor(Color.parseColor("#123b2f"));
+        splash.setBackgroundColor(Color.parseColor("#ededed"));
         splash.setClickable(true);
 
         LinearLayout box = new LinearLayout(this);
@@ -257,7 +257,7 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText("Jarvis");
-        title.setTextColor(Color.parseColor("#f2efe4"));
+        title.setTextColor(Color.parseColor("#191919"));
         title.setTextSize(30);
         title.setGravity(Gravity.CENTER);
         title.setLetterSpacing(0.08f);
@@ -270,7 +270,7 @@ public class MainActivity extends Activity {
 
         TextView subtitle = new TextView(this);
         subtitle.setText("正在唤醒…");
-        subtitle.setTextColor(Color.parseColor("#a8b5ae"));
+        subtitle.setTextColor(Color.parseColor("#999999"));
         subtitle.setTextSize(13);
         subtitle.setGravity(Gravity.CENTER);
         subtitle.setAlpha(0f);
@@ -282,7 +282,7 @@ public class MainActivity extends Activity {
         ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
         if (progress.getIndeterminateDrawable() != null) {
             progress.getIndeterminateDrawable().setColorFilter(
-                    Color.parseColor("#f2efe4"), PorterDuff.Mode.SRC_IN);
+                    Color.parseColor("#07c160"), PorterDuff.Mode.SRC_IN);
         }
         progress.setAlpha(0f);
         LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
@@ -349,7 +349,7 @@ public class MainActivity extends Activity {
         TextView hint = new TextView(this);
         hint.setText("手机先连上 Tailscale，再填入电脑端 Bridge 的 App 地址；登录在网页里完成。");
         hint.setTextSize(13);
-        hint.setTextColor(Color.parseColor("#6f7a73"));
+        hint.setTextColor(Color.parseColor("#888888"));
         panel.addView(hint);
 
         urlInput = addInput(panel, "服务器地址", "http://100.100.142.113:17779", InputType.TYPE_TEXT_VARIATION_URI);
@@ -358,7 +358,7 @@ public class MainActivity extends Activity {
         save.setText("保存并连接");
         save.setAllCaps(false);
         save.setTextColor(Color.WHITE);
-        save.setBackgroundColor(Color.parseColor("#123b2f"));
+        save.setBackgroundColor(Color.parseColor("#07c160"));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(6);
@@ -372,7 +372,7 @@ public class MainActivity extends Activity {
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setTextSize(13);
-        tv.setTextColor(Color.parseColor("#6f7a73"));
+        tv.setTextColor(Color.parseColor("#888888"));
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         labelParams.topMargin = dp(10);
@@ -491,7 +491,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        view.setBackgroundColor(Color.parseColor("#f7f5ef"));
+        view.setBackgroundColor(Color.parseColor("#ededed"));
         return view;
     }
 

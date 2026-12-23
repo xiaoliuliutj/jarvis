@@ -114,8 +114,10 @@
     olderLoading: $('olderLoading'),
     olderLoadingText: $('olderLoadingText'),
     input: $('input'),
+    composer: $('composer'),
+    voiceModeBtn: $('voiceModeBtn'),
+    talkBtn: $('talkBtn'),
     send: $('sendBtn'),
-    micBtn: $('micBtn'),
     attach: $('attachBtn'),
     attachSheet: $('attachSheet'),
     attachBackdrop: $('attachBackdrop'),
@@ -4652,6 +4654,7 @@
       chip.appendChild(removeBtn)
       el.attachPreview.appendChild(chip)
     })
+    syncComposer()
   }
 
   // 附件没传上去时：移除"看起来已发出"的乐观消息，把文字和附件恢复到输入区
@@ -4852,7 +4855,29 @@
   let voiceStream = null
   let voiceStopTimer = null
   let voiceStartedAt = 0
+  let voiceMode = false
   const VOICE_MAX_MS = 28000
+
+  function syncComposer() {
+    if (!el.composer) return
+    const hasContent = !!el.input.value.trim() || state.attachments.length > 0
+    el.composer.classList.toggle('has-content', hasContent)
+  }
+
+  function setVoiceMode(on) {
+    voiceMode = !!on
+    if (el.composer) el.composer.classList.toggle('voice-mode', voiceMode)
+    if (el.talkBtn) el.talkBtn.classList.toggle('hidden', !voiceMode)
+    if (el.voiceModeBtn) el.voiceModeBtn.setAttribute('aria-label', voiceMode ? '键盘输入' : '语音输入')
+    if (voiceMode) el.input.blur()
+    else el.input.focus()
+  }
+
+  function setRecordingUi(on) {
+    if (!el.talkBtn) return
+    el.talkBtn.classList.toggle('recording', on)
+    el.talkBtn.textContent = on ? '松开 发送' : '按住 说话'
+  }
 
   function base64ToBlob(b64, mime) {
     const bin = atob(b64)
@@ -4901,8 +4926,7 @@
       voiceNative = true
       voiceRecording = true
       voiceStartedAt = Date.now()
-      el.micBtn.classList.add('recording')
-      el.micBtn.textContent = '●'
+      setRecordingUi(true)
       toast('正在录音，松开发送')
       voiceStopTimer = setTimeout(() => finishVoiceRecording(false), VOICE_MAX_MS)
       return
@@ -4933,8 +4957,7 @@
       voiceNative = false
       voiceRecording = true
       voiceStartedAt = Date.now()
-      el.micBtn.classList.add('recording')
-      el.micBtn.textContent = '●'
+      setRecordingUi(true)
       voiceStopTimer = setTimeout(() => finishVoiceRecording(false), VOICE_MAX_MS)
       voiceStarting = false
       if (pendingVoiceStop) { const c = pendingVoiceStop === 'cancel'; pendingVoiceStop = false; finishVoiceRecording(c) }
@@ -4950,8 +4973,7 @@
     if (!voiceRecording) return
     voiceRecording = false
     if (voiceStopTimer) { clearTimeout(voiceStopTimer); voiceStopTimer = null }
-    el.micBtn.classList.remove('recording')
-    el.micBtn.textContent = '🎤'
+    setRecordingUi(false)
     const duration = Date.now() - voiceStartedAt
     if (voiceNative) {
       voiceNative = false
@@ -4982,19 +5004,22 @@
     }
   }
 
-  if (el.micBtn) {
-    el.micBtn.addEventListener('pointerdown', event => {
+  if (el.voiceModeBtn) {
+    el.voiceModeBtn.addEventListener('click', () => setVoiceMode(!voiceMode))
+  }
+  if (el.talkBtn) {
+    el.talkBtn.addEventListener('pointerdown', event => {
       if (event.button !== undefined && event.button !== 0) return
       event.preventDefault()
-      try { el.micBtn.setPointerCapture?.(event.pointerId) } catch {}
+      try { el.talkBtn.setPointerCapture?.(event.pointerId) } catch {}
       startVoiceRecording()
     })
-    el.micBtn.addEventListener('pointerup', event => {
+    el.talkBtn.addEventListener('pointerup', event => {
       event.preventDefault()
       finishVoiceRecording(false)
     })
-    el.micBtn.addEventListener('pointercancel', () => finishVoiceRecording(true))
-    el.micBtn.addEventListener('contextmenu', event => event.preventDefault())
+    el.talkBtn.addEventListener('pointercancel', () => finishVoiceRecording(true))
+    el.talkBtn.addEventListener('contextmenu', event => event.preventDefault())
   }
   el.input.addEventListener('keydown', event => {
     // 手机上没有 Shift；Enter 只换行，发送统一走按钮。
@@ -5010,6 +5035,7 @@
     el.input.style.height = 'auto'
     // 4 行 * 21px 行高 + 20px 内边距
     el.input.style.height = Math.min(el.input.scrollHeight, 104) + 'px'
+    syncComposer()
   }
 
   // ── tools ───────────────────────────────────────────────────────────────
