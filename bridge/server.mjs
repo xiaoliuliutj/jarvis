@@ -18,7 +18,7 @@ import { spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
-import { ROOT, PC_MAIN_ID } from '../core/paths.mjs'
+import { ROOT, PC_MAIN_ID, outboxDir } from '../core/paths.mjs'
 import { loadBridgeConfig } from '../core/config.mjs'
 import { resolvePrincipal, getPrincipal, listPrincipals, getPrimaryAccount } from '../core/principals.mjs'
 import { ensureUser, getCurrentSession, readPersona, lastUserMessageAt } from '../core/user-store.mjs'
@@ -286,6 +286,9 @@ export function routeIncoming({
   ensureUser(principal.id)
   lastActivity.set(principal.id, Date.now())
   const current = getCurrentSession(principal.id)
+  const hasVoiceInput = Array.isArray(attachments) && attachments.some(a =>
+    a?.kind === 'audio' || /^audio\//i.test(a?.mime || '')
+    || /\.(m4a|wav|mp3|aac|ogg|webm|amr|opus)$/i.test(a?.fileName || ''))
 
   logInfo('message.in', '', {
     principalId: principal.id,
@@ -428,6 +431,22 @@ export function routeIncoming({
         sessionId: result.sessionId || null,
         text: result.text,
       })
+    }
+
+    // 语音输入 → 自动回一条语音（文字回复照常发；合成失败只降级为文字）
+    if (hasVoiceInput && !result?.isError && result?.text && String(result.text).trim()) {
+      try {
+        const { synthesizeSpeech, hasVoiceConfig } = await import('../core/voice.mjs')
+        if (hasVoiceConfig()) {
+          const wav = await synthesizeSpeech(result.text)
+          ensureFileDirs(principal.id)
+          const voiceName = `语音回复_${Date.now()}.wav`
+          fs.writeFileSync(path.join(outboxDir(principal.id), voiceName), wav)
+          logInfo('voice.tts.sent', voiceName, { principalId: principal.id, bytes: wav.length })
+        }
+      } catch (err) {
+        logWarn('voice.tts.fail', err?.message || String(err), { principalId: principal.id })
+      }
     }
 
     // 回合结束后投递发件箱

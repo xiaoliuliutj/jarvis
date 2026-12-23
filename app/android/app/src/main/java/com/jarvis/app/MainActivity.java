@@ -13,6 +13,7 @@ import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,6 +24,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.text.InputType;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -63,6 +65,7 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIFY = 1002;
     private static final int REQ_LOCATION = 1003;
     private static final int REQ_SMS = 1004;
+    private static final int REQ_MIC = 1005;
 
     private SharedPreferences prefs;
     private LinearLayout setupPanel;
@@ -71,6 +74,10 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private FrameLayout splashView;
     private ObjectAnimator splashPulse;
+    private MediaRecorder audioRecorder;
+    private File audioRecordFile;
+    private long audioRecordStartAt = 0L;
+    private final Object audioLock = new Object();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
     @Override
@@ -207,6 +214,12 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_SMS) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             Toast.makeText(this, granted ? "短信读取权限已开启" : "未允许短信权限，Jarvis 无法读取短信",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (requestCode == REQ_MIC) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            Toast.makeText(this, granted ? "麦克风权限已开启，再按住说话就行" : "未允许麦克风，无法发送语音",
                     Toast.LENGTH_SHORT).show();
             return;
         }
@@ -939,6 +952,106 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             });
+        }
+
+        /** 录音权限是否已授予（按住说话用）。 */
+        @JavascriptInterface
+        public boolean hasMicPermission() {
+            return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        /** 请求麦克风权限。 */
+        @JavascriptInterface
+        public void requestMicPermission() {
+            runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC));
+        }
+
+        /** 开始录音（原生 MediaRecorder，避开 WebView http 下 getUserMedia 不可用的问题）。 */
+        @JavascriptInterface
+        public String startRecording() {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                return "error:permission_denied";
+            }
+            synchronized (audioLock) {
+                if (audioRecorder != null) return "error:already_recording";
+                try {
+                    File f = new File(getCacheDir(), "jarvis_voice_rec.m4a");
+                    if (f.exists()) f.delete();
+                    MediaRecorder rec = Build.VERSION.SDK_INT >= 31
+                            ? new MediaRecorder(MainActivity.this)
+                            : new MediaRecorder();
+                    rec.setAudioSource(MediaRecorder.AudioSource.MIC);
+                    rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+                    rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+                    rec.setAudioSamplingRate(44100);
+                    rec.setAudioEncodingBitRate(64000);
+                    rec.setOutputFile(f.getAbsolutePath());
+                    rec.prepare();
+                    rec.start();
+                    audioRecorder = rec;
+                    audioRecordFile = f;
+                    audioRecordStartAt = System.currentTimeMillis();
+                    return "ok";
+                } catch (Exception e) {
+                    audioRecorder = null;
+                    audioRecordFile = null;
+                    return "error:" + String.valueOf(e.getMessage()).replace("\"", "'");
+                }
+            }
+        }
+
+        /** 停止录音并返回 base64 音频 JSON：{ok, base64, mime, durationMs}。 */
+        @JavascriptInterface
+        public String stopRecording() {
+            synchronized (audioLock) {
+                if (audioRecorder == null) return "{\"ok\":false,\"error\":\"not_recording\"}";
+                MediaRecorder rec = audioRecorder;
+                File f = audioRecordFile;
+                audioRecorder = null;
+                audioRecordFile = null;
+                long durationMs = System.currentTimeMillis() - audioRecordStartAt;
+                try {
+                    rec.stop();
+                } catch (Exception ignored) {
+                }
+                try {
+                    rec.release();
+                } catch (Exception ignored) {
+                }
+                try {
+                    if (f == null || !f.exists()) return "{\"ok\":false,\"error\":\"empty\"}";
+                    byte[] data = new byte[(int) f.length()];
+                    try (FileInputStream in = new FileInputStream(f)) {
+                        int off = 0;
+                        while (off < data.length) {
+                            int n = in.read(data, off, data.length - off);
+                            if (n < 0) break;
+                            off += n;
+                        }
+                    }
+                    String b64 = Base64.encodeToString(data, Base64.NO_WRAP);
+                    return "{\"ok\":true,\"base64\":\"" + b64 + "\",\"mime\":\"audio/mp4\",\"durationMs\":" + durationMs + "}";
+                } catch (Exception e) {
+                    return "{\"ok\":false,\"error\":\"read_failed\"}";
+                } finally {
+                    if (f != null) f.delete();
+                }
+            }
+        }
+
+        /** 取消录音（不返回音频数据）。 */
+        @JavascriptInterface
+        public void cancelRecording() {
+            synchronized (audioLock) {
+                if (audioRecorder == null) return;
+                try { audioRecorder.stop(); } catch (Exception ignored) {}
+                try { audioRecorder.release(); } catch (Exception ignored) {}
+                audioRecorder = null;
+                if (audioRecordFile != null) {
+                    audioRecordFile.delete();
+                    audioRecordFile = null;
+                }
+            }
         }
 
         @JavascriptInterface

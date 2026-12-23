@@ -115,6 +115,7 @@
     olderLoadingText: $('olderLoadingText'),
     input: $('input'),
     send: $('sendBtn'),
+    micBtn: $('micBtn'),
     attach: $('attachBtn'),
     attachSheet: $('attachSheet'),
     attachBackdrop: $('attachBackdrop'),
@@ -4502,6 +4503,7 @@
       image: { accept: 'image/*', multiple: true },
       camera: { accept: 'image/*', multiple: false, capture: 'environment' },
       video: { accept: 'video/*', multiple: true },
+      cameraVideo: { accept: 'video/*', multiple: false, capture: 'environment' },
       audio: { accept: 'audio/*', multiple: false },
       file: { accept: '', multiple: true },
     }
@@ -4839,6 +4841,161 @@
   }
 
   el.send.addEventListener('click', sendMessage)
+
+  // ── 按住说话（原生 MediaRecorder 优先；浏览器走 getUserMedia） ──────────────
+  let voiceRecording = false
+  let voiceStarting = false
+  let pendingVoiceStop = false
+  let voiceNative = false
+  let voiceRecorder = null
+  let voiceChunks = []
+  let voiceStream = null
+  let voiceStopTimer = null
+  let voiceStartedAt = 0
+  const VOICE_MAX_MS = 28000
+
+  function base64ToBlob(b64, mime) {
+    const bin = atob(b64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    return new Blob([bytes], { type: mime || 'audio/mp4' })
+  }
+
+  function queueVoiceFile(file) {
+    if (state.attachments.length >= MAX_ATTACHMENTS) {
+      toast(`最多 ${MAX_ATTACHMENTS} 个附件`)
+      return
+    }
+    const placeholder = {
+      id: `local_${Date.now()}_voice`,
+      fileName: file.name,
+      mime: file.type,
+      size: file.size,
+      kind: 'audio',
+      url: '',
+      previewUrl: '',
+      uploading: true,
+      file,
+    }
+    state.attachments.push(placeholder)
+    renderAttachments()
+    startAttachmentUpload(placeholder)
+    sendMessage()
+  }
+
+  async function startVoiceRecording() {
+    if (voiceRecording) return
+    const native = window.JarvisNative
+    if (native && typeof native.startRecording === 'function') {
+      if (typeof native.hasMicPermission === 'function' && !native.hasMicPermission()) {
+        native.requestMicPermission()
+        toast('请先允许麦克风权限，再按住说话')
+        return
+      }
+      let r = ''
+      try { r = String(native.startRecording() || '') } catch (err) { r = `error:${err.message}` }
+      if (r !== 'ok') {
+        toast(r === 'error:permission_denied' ? '需要麦克风权限才能录音' : `录音启动失败：${r}`)
+        return
+      }
+      voiceNative = true
+      voiceRecording = true
+      voiceStartedAt = Date.now()
+      el.micBtn.classList.add('recording')
+      el.micBtn.textContent = '●'
+      toast('正在录音，松开发送')
+      voiceStopTimer = setTimeout(() => finishVoiceRecording(false), VOICE_MAX_MS)
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast('当前环境不支持直接录音，请用「附件 → 语音」选择音频')
+      return
+    }
+    try {
+      voiceStarting = true
+      pendingVoiceStop = false
+      voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm' : ''
+      voiceRecorder = mime ? new MediaRecorder(voiceStream, { mimeType: mime }) : new MediaRecorder(voiceStream)
+      voiceChunks = []
+      voiceRecorder.ondataavailable = e => { if (e.data && e.data.size) voiceChunks.push(e.data) }
+      voiceRecorder.onstop = () => {
+        const duration = Date.now() - voiceStartedAt
+        const type = voiceRecorder?.mimeType || 'audio/webm'
+        const blob = new Blob(voiceChunks, { type })
+        if (voiceStream) { voiceStream.getTracks().forEach(t => t.stop()); voiceStream = null }
+        voiceRecorder = null
+        if (duration < 500) { toast('说话时间太短'); return }
+        const ext = type.includes('mp4') ? 'm4a' : 'webm'
+        queueVoiceFile(new File([blob], `语音_${Date.now()}.${ext}`, { type }))
+      }
+      voiceRecorder.start()
+      voiceNative = false
+      voiceRecording = true
+      voiceStartedAt = Date.now()
+      el.micBtn.classList.add('recording')
+      el.micBtn.textContent = '●'
+      voiceStopTimer = setTimeout(() => finishVoiceRecording(false), VOICE_MAX_MS)
+      voiceStarting = false
+      if (pendingVoiceStop) { const c = pendingVoiceStop === 'cancel'; pendingVoiceStop = false; finishVoiceRecording(c) }
+    } catch (err) {
+      voiceStarting = false
+      pendingVoiceStop = false
+      toast('麦克风权限被拒绝或不可用')
+    }
+  }
+
+  function finishVoiceRecording(cancel) {
+    if (voiceStarting) { pendingVoiceStop = cancel ? 'cancel' : true; return }
+    if (!voiceRecording) return
+    voiceRecording = false
+    if (voiceStopTimer) { clearTimeout(voiceStopTimer); voiceStopTimer = null }
+    el.micBtn.classList.remove('recording')
+    el.micBtn.textContent = '🎤'
+    const duration = Date.now() - voiceStartedAt
+    if (voiceNative) {
+      voiceNative = false
+      const native = window.JarvisNative
+      try {
+        if (cancel) { native.cancelRecording(); return }
+        const raw = String(native.stopRecording() || '')
+        const data = JSON.parse(raw)
+        if (!data.ok) { toast('录音失败'); return }
+        if (duration < 500) { toast('说话时间太短'); return }
+        const blob = base64ToBlob(data.base64, data.mime || 'audio/mp4')
+        queueVoiceFile(new File([blob], `语音_${Date.now()}.m4a`, { type: data.mime || 'audio/mp4' }))
+      } catch (err) {
+        toast('录音读取失败')
+      }
+      return
+    }
+    if (voiceRecorder) {
+      if (cancel) {
+        voiceChunks = []
+        voiceStartedAt = Date.now() // 让 onstop 判定时长过短直接丢弃
+        try { voiceRecorder.stop() } catch {}
+        if (voiceStream) { voiceStream.getTracks().forEach(t => t.stop()); voiceStream = null }
+        voiceRecorder = null
+        return
+      }
+      try { voiceRecorder.stop() } catch {}
+    }
+  }
+
+  if (el.micBtn) {
+    el.micBtn.addEventListener('pointerdown', event => {
+      if (event.button !== undefined && event.button !== 0) return
+      event.preventDefault()
+      try { el.micBtn.setPointerCapture?.(event.pointerId) } catch {}
+      startVoiceRecording()
+    })
+    el.micBtn.addEventListener('pointerup', event => {
+      event.preventDefault()
+      finishVoiceRecording(false)
+    })
+    el.micBtn.addEventListener('pointercancel', () => finishVoiceRecording(true))
+    el.micBtn.addEventListener('contextmenu', event => event.preventDefault())
+  }
   el.input.addEventListener('keydown', event => {
     // 手机上没有 Shift；Enter 只换行，发送统一走按钮。
     // 桌面端保留 Ctrl/Cmd + Enter 快捷发送。

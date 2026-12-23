@@ -1045,6 +1045,22 @@ body.viewer-open { overflow: hidden; }
   cursor: pointer;
 }
 .send-btn:disabled { opacity: 0.4; cursor: default; }
+.mic-btn {
+  font-size: 17px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mic-btn.recording {
+  background: #b23b2e;
+  border-color: #b23b2e;
+  color: #fff;
+  animation: micPulse 1s ease-in-out infinite;
+}
+@keyframes micPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
 
 .attach-preview {
   flex: 0 0 auto;
