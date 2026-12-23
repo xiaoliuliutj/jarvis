@@ -106,6 +106,7 @@
     runStatus: $('runStatus'),
     runStatusText: $('runStatusText'),
     runStatusElapsed: $('runStatusElapsed'),
+    runInterrupt: $('runInterruptBtn'),
     chatUnread: $('chatUnread'),
     chatScrollbar: $('chatScrollbar'),
     chatScrollbarThumb: $('chatScrollbarThumb'),
@@ -4910,6 +4911,27 @@
   }
 
   el.send.addEventListener('click', sendMessage)
+
+  // 打断当前进行中的回合（状态条上的「打断」按钮）：中止后服务端把「（已打断）」发回来
+  let interruptBusy = false
+  async function interruptCurrentTurn() {
+    if (interruptBusy || !state.token) return
+    interruptBusy = true
+    const btn = el.runInterrupt
+    if (btn) { btn.disabled = true; btn.textContent = '打断中…' }
+    try {
+      await api('/api/v1/session/interrupt', { method: 'POST', body: {} })
+      toast('已打断')
+    } catch (err) {
+      // 409 = 当前没有进行中的回合（状态条可能是残留的），顺手收起
+      clearRunStatus()
+      toast(err.message || '当前没有进行中的回合')
+    } finally {
+      interruptBusy = false
+      if (btn) { btn.disabled = false; btn.textContent = '打断' }
+    }
+  }
+  if (el.runInterrupt) el.runInterrupt.addEventListener('click', interruptCurrentTurn)
 
   // ── 按住说话（原生 MediaRecorder 优先；浏览器走 getUserMedia） ──────────────
   let voiceRecording = false

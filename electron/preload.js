@@ -20,6 +20,7 @@ function subscribe(channel, callback) {
 contextBridge.exposeInMainWorld('jarvis', {
   // 主会话
   sendMessage: ({ prompt, sessionId }) => ipcRenderer.invoke('send-message', { prompt, sessionId }),
+  interruptTurn: () => ipcRenderer.invoke('interrupt-turn'),
   onStreamText: (cb) => subscribe('stream-text', cb),
   onStreamTool: (cb) => subscribe('stream-tool', cb),
   onMemoryEvent: (cb) => subscribe('memory-event', cb),

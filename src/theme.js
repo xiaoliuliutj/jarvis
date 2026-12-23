@@ -80,6 +80,13 @@ export const ui = {
     border: '#eccaca',
     text: '#9b2c2c',
   },
+
+  // 打断 / 中止等破坏性操作（与 App 端 --danger 同色系）
+  danger: {
+    base: '#a33a2b',
+    strong: '#8a2f22',
+    on: '#fff8f6',
+  },
 }
 
 /** 细滚动条：侧栏和对话区共用，避免两套写法 */

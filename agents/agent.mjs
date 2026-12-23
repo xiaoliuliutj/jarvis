@@ -20,8 +20,30 @@
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import path from 'path'
 import fs from 'fs'
+import { spawn } from 'node:child_process'
 
 export const AUTO_COMPACT_WINDOW = 1000000
+
+/**
+ * 打断时把 CLI 子进程连同它启动的工具进程（Bash 里跑的 sleep/node/构建等）一起杀掉。
+ * SDK 自己只结束 CLI 进程本身，工具子进程会变成孤儿继续跑，所以这里按 pid 杀整棵进程树。
+ * 拿不到 pid（SDK 换了实现）时静默跳过，仍由 SDK 的 abort 负责停掉回合。
+ */
+function killProcessTree(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return
+  try {
+    if (process.platform === 'win32') {
+      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+      killer.on('error', () => {})
+      killer.unref?.()
+    } else {
+      try { process.kill(pid, 'SIGTERM') } catch {}
+      const killer = spawn('pkill', ['-TERM', '-P', String(pid)], { stdio: 'ignore' })
+      killer.on('error', () => {})
+      killer.unref?.()
+    }
+  } catch {}
+}
 
 export const name = 'Claude Code'
 export const description = '基于 Claude Agent SDK，内置完整 Claude Code 工具集（Read/Bash/Edit/Grep/Glob…）'
@@ -146,6 +168,7 @@ export function buildInjectedEnv({
  * @param {Function} options.reloadMcpServers  工具热加载回调
  * @param {string|null} options.displayText    用户实际发送的文本（不含内部前缀），用于自动记忆兜底
  * @param {string} options.source              回合来源：chat / app / cron 等
+ * @param {AbortController|null} options.abortController 外部打断：中止后 SDK 子进程被终止，本函数产出 interrupted 结果
  */
 export async function* run(prompt, options = {}) {
   const {
@@ -166,7 +189,14 @@ export async function* run(prompt, options = {}) {
     contextHints = {},
     displayText = null,
     source = 'chat',
+    abortController = null,
   } = options
+
+  // 还没开跑就被打断（例如排队期间用户按了「打断」）：直接给出 interrupted 结果，不启动 SDK。
+  if (abortController?.signal?.aborted) {
+    yield { type: 'result', text: '', cost: 0, turns: 0, isError: false, interrupted: true, sessionId: resumeSessionId || null }
+    return
+  }
 
   if (!apiKey) {
     yield { type: 'result', text: '未配置 API Key（config/agent.json 或 config/credentials.json）', cost: 0, turns: 0, isError: true, sessionId: null }
@@ -186,10 +216,22 @@ export async function* run(prompt, options = {}) {
     patchedPATH,
   })
 
+  const isAborted = () => !!abortController?.signal?.aborted
+
+  // SDK 未在类型里公开的 onProcessSpawned 钩子：记下 CLI 子进程 pid，打断时用来杀整棵进程树
+  let cliPid = null
+  let abortTreeKiller = null
+
   const queryOptions = {
     cwd,
     model,
     permissionMode: 'default',
+    ...(abortController
+      ? {
+          abortController,
+          onProcessSpawned: (pid) => { if (Number.isInteger(pid)) cliPid = pid },
+        }
+      : {}),
     ...(resumeSessionId ? { resume: resumeSessionId } : {}),
     ...(Array.isArray(builtinTools) ? { tools: builtinTools } : {}),
     ...(Array.isArray(disallowedTools) && disallowedTools.length
@@ -214,6 +256,13 @@ export async function* run(prompt, options = {}) {
 
   try {
     const q = query({ prompt, options: queryOptions })
+
+    if (abortController) {
+      // 打断时把 CLI 及其启动的工具进程整棵树杀掉（SDK 自己的 abort 只结束 CLI 本身）
+      abortTreeKiller = () => killProcessTree(cliPid)
+      if (abortController.signal.aborted) abortTreeKiller()
+      else abortController.signal.addEventListener('abort', abortTreeKiller, { once: true })
+    }
 
     // 确保热加载信号文件存在（_meta 创建用户工具后会写它）
     if (!fs.existsSync(SIGNAL_FILE)) fs.writeFileSync(SIGNAL_FILE, '', 'utf-8')
@@ -282,6 +331,20 @@ export async function* run(prompt, options = {}) {
       }
 
       if (msg.type === 'result') {
+        // 被用户打断：SDK 可能抛错、也可能给一个 error result；统一收成 interrupted 结果，
+        // 不走记忆提取 / 上下文统计，只把已经产出的文字带回给上层。
+        if (isAborted()) {
+          yield {
+            type: 'result',
+            text: collectedText,
+            cost: msg.total_cost_usd ?? 0,
+            turns: msg.num_turns ?? 0,
+            isError: false,
+            interrupted: true,
+            sessionId: msg.session_id ?? activeSessionId,
+          }
+          return
+        }
         const text = msg.result || collectedText
 
         // [MEMORY:type:content] → 当前用户长期记忆
@@ -415,6 +478,10 @@ export async function* run(prompt, options = {}) {
       }
     }
 
+    if (isAborted()) {
+      yield { type: 'result', text: collectedText, cost: 0, turns: 0, isError: false, interrupted: true, sessionId: activeSessionId }
+      return
+    }
     yield {
       type: 'result',
       text: collectedText,
@@ -424,8 +491,14 @@ export async function* run(prompt, options = {}) {
       sessionId: activeSessionId,
     }
   } catch (err) {
-    yield { type: 'result', text: `Error: ${err.message}`, cost: 0, turns: 0, isError: true, sessionId: activeSessionId }
+    if (isAborted()) {
+      // 用户打断会终止 SDK 子进程，抛出的中止异常不是真正的错误
+      yield { type: 'result', text: collectedText, cost: 0, turns: 0, isError: false, interrupted: true, sessionId: activeSessionId }
+    } else {
+      yield { type: 'result', text: `Error: ${err.message}`, cost: 0, turns: 0, isError: true, sessionId: activeSessionId }
+    }
   } finally {
     signalWatcher?.close()
+    if (abortTreeKiller) abortController?.signal?.removeEventListener('abort', abortTreeKiller)
   }
 }

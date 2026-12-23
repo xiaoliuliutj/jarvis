@@ -353,6 +353,9 @@ ipcMain.handle('send-message', async (event, { prompt, sessionId }) => {
   }))
 })
 
+// 打断当前主会话回合（ChatArea 的「打断」按钮）：中止 agent 子进程，界面收到 interrupted 结果后重载历史
+ipcMain.handle('interrupt-turn', () => core.conversation.interruptTurn(PC_MAIN_ID))
+
 ipcMain.handle('get-main-session', () => core.store.getCurrentSession(PC_MAIN_ID))
 
 ipcMain.handle('get-session-info', () => ({

@@ -20,11 +20,17 @@ export default function ChatArea({
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [pending, setPending] = useState(null)
+  const [interrupting, setInterrupting] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const pendingRef = useRef(null)
   const scrollContainerRef = useRef(null)
   const currentRef = useRef(current)
   currentRef.current = current
+
+  // 回合结束（成功或被打断）后，把「打断」按钮复位回「发送」
+  useEffect(() => {
+    if (!busy) setInterrupting(false)
+  }, [busy])
 
   // 加载当前会话历史
   useEffect(() => {
@@ -179,6 +185,22 @@ export default function ChatArea({
     }
   }
 
+  // 打断当前主会话回合：中止 agent 子进程，回合会以「（已打断）」收尾
+  async function handleInterrupt() {
+    if (interrupting) return
+    setInterrupting(true)
+    try {
+      const result = await window.jarvis.interruptTurn?.()
+      if (!result?.ok) {
+        console.warn('[ChatArea] 打断未生效:', result)
+        setInterrupting(false)
+      }
+    } catch (err) {
+      console.error('[ChatArea] 打断失败:', err)
+      setInterrupting(false)
+    }
+  }
+
   const isUserSession = current.kind === 'user'
 
   return (
@@ -229,20 +251,36 @@ export default function ChatArea({
             _placeholder={{ color: ui.canvas.placeholder }}
             _focus={{ borderColor: ui.accent.base, boxShadow: `0 0 0 1px ${ui.accent.base}` }}
           />
-          <Button
-            colorPalette="green"
-            onClick={handleSend}
-            disabled={busy || !input.trim()}
-            flexShrink={0}
-            bg={ui.accent.base}
-            color={ui.accent.on}
-            _hover={{ bg: ui.accent.strong }}
-            _active={{ bg: ui.accent.strong }}
-            _focusVisible={{ outline: `2px solid ${ui.accent.base}`, outlineOffset: '2px' }}
-            _disabled={{ bg: ui.canvas.surfaceMuted, color: ui.canvas.muted, cursor: 'not-allowed' }}
-          >
-            {busy ? '运行中喵…' : '发送'}
-          </Button>
+          {busy ? (
+            <Button
+              onClick={handleInterrupt}
+              disabled={interrupting}
+              flexShrink={0}
+              bg={ui.danger.base}
+              color={ui.danger.on}
+              _hover={{ bg: ui.danger.strong }}
+              _active={{ bg: ui.danger.strong }}
+              _focusVisible={{ outline: `2px solid ${ui.danger.base}`, outlineOffset: '2px' }}
+              _disabled={{ bg: ui.canvas.surfaceMuted, color: ui.canvas.muted, cursor: 'not-allowed' }}
+            >
+              {interrupting ? '打断中…' : '打断'}
+            </Button>
+          ) : (
+            <Button
+              colorPalette="green"
+              onClick={handleSend}
+              disabled={!input.trim()}
+              flexShrink={0}
+              bg={ui.accent.base}
+              color={ui.accent.on}
+              _hover={{ bg: ui.accent.strong }}
+              _active={{ bg: ui.accent.strong }}
+              _focusVisible={{ outline: `2px solid ${ui.accent.base}`, outlineOffset: '2px' }}
+              _disabled={{ bg: ui.canvas.surfaceMuted, color: ui.canvas.muted, cursor: 'not-allowed' }}
+            >
+              发送
+            </Button>
+          )}
         </HStack>
       )}
     </VStack>
