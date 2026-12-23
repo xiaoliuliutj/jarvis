@@ -3879,6 +3879,74 @@
     return map[ext] || { label: (ext || 'FILE').slice(0, 4).toUpperCase(), cls: 'generic', type: '文件' }
   }
 
+  function formatVoiceDuration(sec) {
+    const n = Math.max(1, Math.round(Number(sec) || 0))
+    if (n < 60) return `${n}″`
+    return `${Math.floor(n / 60)}′${String(n % 60).padStart(2, '0')}″`
+  }
+
+  let activeVoice = null
+
+  function toggleVoicePlayback(row, audio) {
+    if (!audio || !audio.getAttribute('src')) return
+    if (!audio.paused) { audio.pause(); return }
+    if (activeVoice && activeVoice.audio !== audio) {
+      try { activeVoice.audio.pause() } catch {}
+      if (activeVoice.row) activeVoice.row.classList.remove('playing')
+    }
+    activeVoice = { audio, row }
+    const played = audio.play()
+    if (played && typeof played.catch === 'function') {
+      played.catch(() => { row.classList.remove('playing'); flash('语音播放失败') })
+    }
+  }
+
+  // 微信风格语音条：声波图标 + 时长，点按播放，不用原生 audio 控件
+  function buildVoiceRow(url) {
+    const row = document.createElement('div')
+    row.className = 'voice-row'
+    row.setAttribute('role', 'button')
+    row.tabIndex = 0
+    row.setAttribute('aria-label', '播放语音')
+
+    const icon = document.createElement('span')
+    icon.className = 'voice-icon'
+    icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><path class="vw w1" d="M8.8 8.8a4.6 4.6 0 0 1 0 6.4"/><path class="vw w2" d="M12.2 6a8.6 8.6 0 0 1 0 12"/><path class="vw w3" d="M15.6 3.4a12.4 12.4 0 0 1 0 17.2"/></svg>'
+    const dur = document.createElement('span')
+    dur.className = 'voice-dur'
+    dur.textContent = '语音'
+    row.append(icon, dur)
+
+    const audio = document.createElement('audio')
+    audio.preload = 'metadata'
+    audio.className = 'voice-audio'
+    if (url) audio.src = url
+    const applyDuration = () => {
+      const d = Number(audio.duration)
+      if (Number.isFinite(d) && d > 0) {
+        dur.textContent = formatVoiceDuration(d)
+        row.style.minWidth = `${Math.min(160, 66 + Math.round(d) * 4)}px`
+      }
+    }
+    audio.addEventListener('loadedmetadata', applyDuration)
+    audio.addEventListener('durationchange', applyDuration)
+    if (audio.readyState >= 1) applyDuration()
+    audio.addEventListener('play', () => row.classList.add('playing'))
+    audio.addEventListener('pause', () => row.classList.remove('playing'))
+    audio.addEventListener('ended', () => row.classList.remove('playing'))
+
+    const handleToggle = event => {
+      event.preventDefault()
+      event.stopPropagation()
+      toggleVoicePlayback(row, audio)
+    }
+    row.addEventListener('click', handleToggle)
+    row.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') handleToggle(event)
+    })
+    return { row, audio }
+  }
+
   function buildMediaEl({ id, name, url, kind, size, allowFeedback }) {
     const wrap = document.createElement('div')
     if (kind === 'image') {
@@ -3900,11 +3968,9 @@
       return wrap
     }
     if (kind === 'audio') {
-      const audio = document.createElement('audio')
-      audio.className = 'media'
-      audio.src = url
-      audio.controls = true
-      wrap.appendChild(audio)
+      const voice = buildVoiceRow(url)
+      wrap.appendChild(voice.row)
+      wrap.appendChild(voice.audio)
       return wrap
     }
     const isApk = /\.apk(\?|$)/i.test(name || '') || /\.apk(\?|$)/i.test(url || '')
@@ -4914,25 +4980,25 @@
     if (native && typeof native.startRecording === 'function') {
       if (typeof native.hasMicPermission === 'function' && !native.hasMicPermission()) {
         native.requestMicPermission()
-        toast('请先允许麦克风权限，再按住说话')
+        flash('请先允许麦克风权限，再按住说话')
         return
       }
       let r = ''
       try { r = String(native.startRecording() || '') } catch (err) { r = `error:${err.message}` }
       if (r !== 'ok') {
-        toast(r === 'error:permission_denied' ? '需要麦克风权限才能录音' : `录音启动失败：${r}`)
+        flash(r === 'error:permission_denied' ? '需要麦克风权限才能录音' : `录音启动失败：${r}`)
         return
       }
       voiceNative = true
       voiceRecording = true
       voiceStartedAt = Date.now()
       setRecordingUi(true)
-      toast('正在录音，松开发送')
+      flash('正在录音，松开发送')
       voiceStopTimer = setTimeout(() => finishVoiceRecording(false), VOICE_MAX_MS)
       return
     }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      toast('当前环境不支持直接录音，请用「附件 → 语音」选择音频')
+      flash('当前环境不支持直接录音，请用「附件 → 语音」选择音频')
       return
     }
     try {
@@ -4949,7 +5015,7 @@
         const blob = new Blob(voiceChunks, { type })
         if (voiceStream) { voiceStream.getTracks().forEach(t => t.stop()); voiceStream = null }
         voiceRecorder = null
-        if (duration < 500) { toast('说话时间太短'); return }
+        if (duration < 500) { flash('说话时间太短'); return }
         const ext = type.includes('mp4') ? 'm4a' : 'webm'
         queueVoiceFile(new File([blob], `语音_${Date.now()}.${ext}`, { type }))
       }
@@ -4964,7 +5030,7 @@
     } catch (err) {
       voiceStarting = false
       pendingVoiceStop = false
-      toast('麦克风权限被拒绝或不可用')
+      flash('麦克风权限被拒绝或不可用')
     }
   }
 
@@ -4982,12 +5048,12 @@
         if (cancel) { native.cancelRecording(); return }
         const raw = String(native.stopRecording() || '')
         const data = JSON.parse(raw)
-        if (!data.ok) { toast('录音失败'); return }
-        if (duration < 500) { toast('说话时间太短'); return }
+        if (!data.ok) { flash('录音失败'); return }
+        if (duration < 500) { flash('说话时间太短'); return }
         const blob = base64ToBlob(data.base64, data.mime || 'audio/mp4')
         queueVoiceFile(new File([blob], `语音_${Date.now()}.m4a`, { type: data.mime || 'audio/mp4' }))
       } catch (err) {
-        toast('录音读取失败')
+        flash('录音读取失败')
       }
       return
     }
