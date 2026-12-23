@@ -1,8 +1,8 @@
 <resources>
     <style name="JarvisTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#ededed</item>
-        <item name="android:statusBarColor">#ededed</item>
-        <item name="android:navigationBarColor">#ededed</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#123b2f</item>
+        <item name="android:statusBarColor">#123b2f</item>
+        <item name="android:navigationBarColor">#123b2f</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>
