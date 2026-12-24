@@ -72,7 +72,7 @@ userdata/admin-bridge/                  管理员授权请求文件
 
 ## 5. 工具系统
 
-- **系统工具**（`agents/tools/`，随项目维护）：天气、日历 / 节日、日程、cron、笔记、人设、状态、主人状态、账本、文件生成 `file_builder`、图片 `image_gen` / `abstract_image`、视频理解 `video_understand`、位置、截图、键鼠模拟、输入会话、重启、解压、读 Word、管理员授权等。
+- **系统工具**（`agents/tools/`，随项目维护）：天气、日历 / 节日、日程、cron、笔记、人设、状态、主人状态、账本、文件生成 `file_builder`、图片 `image_gen` / `abstract_image` / `image_understand`、视频理解 `video_understand`、视频生成 `video_gen`、语音生成 `speech_gen`、位置、截图、键鼠模拟、输入会话、重启、解压、读 Word、管理员授权等。
 - **用户工具**：`_meta` 工具创建，存 `userdata/tools/<ownerId>/`，全局可用；创建者或 main 可改；可设 `access=owner`（仅主人和主会话可见）。
 - **外接工具**（`core/external-tools.mjs`）：全局定义、每用户启用；内置安卓原生工具（`android_notification`、`android_alarm`、`android_location`、`android_sms`、`android_app_status`），并支持 MCP / HTTP 类型；定义存 `config/external-tools.json` 或代码内置。
 - 系统工具只能由 maintainer / owner 通过项目文件修改。
@@ -119,8 +119,12 @@ userdata/admin-bridge/                  管理员授权请求文件
 ## 11. 文件与多模态
 
 - **文件收发**（`core/files.mjs`）：收件箱自动解析 txt / md / docx / pdf / xlsx；`file_builder` 生成 txt / md / docx / xlsx / pdf；回合结束后自动发送发件箱文件；传输缓存 inbox / sent 30 天、截图 7 天；单附件 20MB、每条消息最多 3 个附件。
-- **图片**：`image_gen` 文生图 / 图生图（provider 可配：necodex 默认、智谱 GLM-Image），支持存入表情库与图片反馈；`abstract_image` 生成 / 搜索 / 复用抽象表情包，家庭共享库（private / public）。
-- **视频理解**：`video_understand` 用 ffmpeg 均匀或按间隔抽帧，视觉模型（GLM-4.6V-Flash，忙时回退 GLM-4V-Flash）只分析画面，不做音频转写。
+- **多模态能力配置**（`core/multimodal/`）：`config/multimodal.json` 按能力（`imageUnderstanding` / `videoUnderstanding` / `speechUnderstanding` / `imageGeneration` / `videoGeneration` / `speechGeneration`）分别配置 provider / baseUrl / apiKey / model，按能力拆分 Key 便于用量审计；当前默认 provider 为 `aliyun`（阿里云百炼，按能力分发驱动）。
+- **图片理解**：`image_understand` 调用视觉大模型（默认 qwen3.8-omni-flash）回答问题或描述画面内容。
+- **图片生成**：`image_gen` 文生图 / 图生图（默认 aliyun qwen-image-3.0，可配 necodex / 智谱 GLM-Image），支持存入表情库与图片反馈；`abstract_image` 生成 / 搜索 / 复用抽象表情包，家庭共享库（private / public）。
+- **视频理解**：`video_understand` 用 ffmpeg 均匀或按间隔抽帧，视觉模型（默认 aliyun qwen3.8-omni-flash；未配置时回退智谱 GLM-4.6V-Flash / GLM-4V-Flash）只分析画面，不做音频转写。
+- **视频生成**：`video_gen` 调用阿里云百炼 Wan 3.0（`wan3.0-video` / `happywan`）生成视频（2–30 秒、可带音轨），完成后把 MP4 发回。
+- **语音理解 / 生成**（`core/voice.mjs`）：语音转写默认 aliyun qwen-audio-3.0-asr-flash（收件箱音频自动转写）；`speech_gen` 文字转语音（默认 qwen-audio-3.1-tts-plus）并作为音频消息发回。未配置多模态时回退智谱 GLM-ASR / GLM-TTS。
 - **位置**：`my_location`（Windows 精确定位 + IP 兜底，缓存 10 分钟）；`android_location` 读手机定位。
 
 ## 12. 浏览器控制与键鼠
@@ -162,5 +166,5 @@ userdata/admin-bridge/                  管理员授权请求文件
 - 不做数据库、Redis / 消息队列 / Docker、OS 沙箱、密钥 vault、跨进程锁。
 - 用户工具与主进程同权限（信任家人）。
 - 安卓端无系统级推送（厂商 FCM 不可用），靠前台服务长连接 + 看门狗保活；强行停止 App 后通知服务不会自动恢复。
-- 视频理解只处理画面，不做音频转写；实时视频流 / 语音能力未做。
+- 视频理解只处理画面，不做音频转写；实时视频流未做。
 - 执行进程拆分（架构拆分阶段 3）待做，详见 [docs/architecture-split.md](docs/architecture-split.md)。
