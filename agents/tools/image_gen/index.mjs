@@ -1,11 +1,12 @@
 /**
- * 图像生成工具（当前 provider：智谱 GLM-Image，纯文生图）。
+ * 图像生成工具（provider 可配：aliyun 阿里云百炼 Qwen-Image / necodex / zhipu）。
  *
  * 生成结果保存为图片文件；sendToUser=true（默认）时放入发件箱，
  * 回合结束后自动以图片消息发回给用户。
  *
- * 配置：config/credentials.json
- *   { "imagegen": { "default": "zhipu", "zhipu": { "apiKey": "...", "model": "glm-image" } } }
+ * 默认 provider 优先级：
+ *   1. config/multimodal.json → capabilities.imageGeneration（provider / apiKey / baseUrl / model）
+ *   2. config/credentials.json → imagegen.default（旧配置）
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -15,7 +16,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { loadCredentials } from '../../../core/config.mjs'
-import { generateImage, listProviders } from '../../../core/image-providers/index.mjs'
+import { generateImage, listProviders, resolveDefaultProviderId, isProviderConfigured } from '../../../core/image-providers/index.mjs'
 import { saveSticker } from '../../../core/sticker-library.mjs'
 import { logInfo, logError } from '../../../core/logger.mjs'
 
@@ -48,13 +49,18 @@ function defaultOutDir(sendToUser) {
     : path.join(ROOT, 'userdata', pid, 'workspace')
 }
 
-function validateSize(size) {
+function validateSize(size, providerId) {
   if (!size) return
   const m = /^(\d{2,5})x(\d{2,5})$/.exec(String(size).trim())
   if (!m) throw new Error('size 格式应为 宽x高，例如 1280x1280')
   const w = Number(m[1])
   const h = Number(m[2])
   if (w < 512 || h < 512 || w > 2048 || h > 2048) throw new Error('宽高需在 512-2048 之间')
+  if (providerId === 'aliyun') {
+    // qwen-image 系列支持任意 512-2048 尺寸（如 1280x720、1920x1080），无 32 倍数限制
+    if (w * h > 2048 * 2048) throw new Error('总像素不能超过 2048x2048')
+    return
+  }
   if (w % 32 !== 0 || h % 32 !== 0) throw new Error('宽高需为 32 的整数倍（如 1280、1536）')
   if (w * h > 2 ** 22) throw new Error('总像素不能超过 2^22（约 419 万像素）')
 }
@@ -74,10 +80,10 @@ async function handleGenerate(args) {
 
   const creds = loadCredentials()
   const imgCfg = creds.imagegen || {}
-  const providerId = args.provider || imgCfg.default || 'zhipu'
+  const providerId = args.provider || resolveDefaultProviderId() || 'zhipu'
   const providerConf = imgCfg[providerId] || {}
 
-  validateSize(args.size)
+  validateSize(args.size, providerId)
 
   // 图生图：读取本地输入图片
   let imageBuffer, imageName, mimeType
@@ -162,17 +168,23 @@ if (isMain && process.argv[2] === '--cli') {
 
 const server = new McpServer({ name: 'image_gen', version: '1.0.0' })
 
+const defaultProviderId = resolveDefaultProviderId()
+const providerListText = listProviders()
+  .map(p => `${p.id}=${p.label}${p.supportsImageInput ? '（支持图生图）' : '（仅文生图）'}`)
+  .join('；')
+
 server.tool(
   'image_gen',
   'AI 图像生成：文生图（根据描述画图）和图生图（提供 imagePath 后按描述编辑该图片）。默认生成后自动发回给用户。' +
-  '当前默认 provider：NeCodeX gpt-image-2.5-flare（支持文生图+图生图）；zhipu GLM-Image 仅文生图（约 0.1 元/次）。' +
+  `当前默认 provider：${defaultProviderId || '未配置'}（按 config/multimodal.json → capabilities.imageGeneration，或 credentials.imagegen.default）。` +
+  `可选 provider：${providerListText}。` +
   '提示词要具体：主体、动作、场景、风格、配色、构图；需要在图里写文字时，把文字内容放进提示词并说明排版。',
   {
     prompt: z.string().min(1).max(1000).describe('图片描述 / 编辑指令（越具体越好，可包含画面内的文字内容）'),
-    imagePath: z.string().optional().describe('可选：本地图片路径，提供后进入图生图（编辑）模式（necodex 支持）'),
-    size: z.string().optional().describe('尺寸，如 1024x1024 | 1280x1280 | 1568x1056 | 1056x1568 | 1728x960；自定义需 512-2048 且为 32 的倍数'),
-    provider: z.string().optional().describe('可选：provider id（默认按配置；zhipu=智谱 GLM-Image，necodex=NeCodeX 中转）'),
-    model: z.string().optional().describe('可选：模型名（zhipu 默认 glm-image；necodex 默认 gpt-image-2.5-flare，可选 gpt-image-2.5-sunburst）'),
+    imagePath: z.string().optional().describe('可选：本地图片路径，提供后进入图生图（编辑）模式（aliyun/necodex 支持）'),
+    size: z.string().optional().describe('尺寸，如 1024x1024 | 1280x1280 | 1568x1056 | 1056x1568 | 1728x960；aliyun 支持 512-2048 任意尺寸（如 1280x720、1920x1080），其他 provider 需为 32 的倍数'),
+    provider: z.string().optional().describe(`可选：provider id（默认按配置，当前 ${defaultProviderId || '未配置'}；可选 ${providerListText}）`),
+    model: z.string().optional().describe('可选：模型名（默认按配置；aliyun 默认 qwen-image-3.0，可选 qwen-image-3.0-pro 等；necodex 默认 gpt-image-2.5-flare；zhipu 默认 glm-image）'),
     sendToUser: z.boolean().optional().describe('是否自动发回给用户（默认 true）'),
     fileName: z.string().optional().describe('可选：输出文件名'),
     outDir: z.string().optional().describe('可选：输出目录（默认发件箱或工作区）'),
@@ -195,12 +207,11 @@ server.tool(
   {},
   async () => {
     try {
-      const creds = loadCredentials()
-      const imgCfg = creds.imagegen || {}
+      const defaultId = resolveDefaultProviderId()
       const list = listProviders().map(p => ({
         ...p,
-        configured: !!imgCfg[p.id]?.apiKey,
-        ...(p.id === imgCfg.default ? { isDefault: true } : {}),
+        configured: isProviderConfigured(p.id),
+        ...(p.id === defaultId ? { isDefault: true } : {}),
       }))
       return { content: [{ type: 'text', text: JSON.stringify(list, null, 2) }] }
     } catch (err) {

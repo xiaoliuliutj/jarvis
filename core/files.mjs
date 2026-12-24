@@ -191,7 +191,7 @@ export async function prepareInbound(principalId, attachments = []) {
         lines.push(`   说明：这是一段语音，但语音转写失败（${err?.message || err}）；可以用 Read 工具读取原文件路径确认。`)
       }
     } else if (f.kind === 'image') {
-      lines.push('   说明：这是一张图片，可直接用 Read 工具查看内容。')
+      lines.push('   说明：这是一张图片，可用 image_understand 工具理解内容（也可直接用 Read 查看）。')
     } else if (f.kind === 'video' || VIDEO_EXTS.has(path.extname(f.name).toLowerCase())) {
       lines.push('   说明：这是一段视频，可用 video_understand 工具抽帧分析画面（只处理画面，不做音频转写）。')
     } else if (preview.meta?.note) {

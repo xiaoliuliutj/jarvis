@@ -18,7 +18,7 @@ import { z } from 'zod'
 import fs from 'fs'
 import path from 'path'
 import { loadCredentials } from '../../../core/config.mjs'
-import { generateImage } from '../../../core/image-providers/index.mjs'
+import { generateImage, resolveDefaultProviderId } from '../../../core/image-providers/index.mjs'
 import {
   saveSticker,
   listStickers,
@@ -71,7 +71,7 @@ async function doGenerate(args) {
 
   const creds = loadCredentials()
   const imgCfg = creds.imagegen || {}
-  const providerId = args.provider || imgCfg.default || 'necodex'
+  const providerId = args.provider || resolveDefaultProviderId() || 'necodex'
   const providerConf = imgCfg[providerId] || {}
 
   const prompt = buildPrompt({ scene, caption, style: args.style })
