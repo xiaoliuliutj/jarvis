@@ -7,6 +7,24 @@ import { formatFileSize, mediaKindOf } from '../media'
 
 const MAX_ATTACHMENTS = 3
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+const VOICE_MAX_MS = 28000
+
+const toolButton = {
+  px: 3,
+  h: '40px',
+  borderRadius: '12px',
+  borderWidth: ui.dividerWidth,
+  borderColor: ui.canvas.borderStrong,
+  bg: ui.canvas.surface,
+  color: ui.canvas.subtext,
+  _hover: { bg: ui.canvas.surfaceMuted },
+  _disabled: { bg: ui.canvas.surfaceMuted, color: ui.canvas.muted, cursor: 'not-allowed' },
+}
+
+function formatRecordTime(sec) {
+  const n = Math.max(0, Number(sec) || 0)
+  return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`
+}
 
 /** 输入框上方的待发送附件小条 */
 function AttachmentChip({ att, onRemove }) {
@@ -97,11 +115,27 @@ export default function ChatArea({
   const [attachments, setAttachments] = useState([])
   const [attachError, setAttachError] = useState('')
   const [imagePreview, setImagePreview] = useState(null)
+  const [recording, setRecording] = useState(false)
+  const [recordSeconds, setRecordSeconds] = useState(0)
   const pendingRef = useRef(null)
   const scrollContainerRef = useRef(null)
   const fileInputRef = useRef(null)
+  const mediaRecorderRef = useRef(null)
+  const voiceChunksRef = useRef([])
+  const voiceStreamRef = useRef(null)
+  const voiceTimerRef = useRef(null)
+  const voiceMaxTimerRef = useRef(null)
+  const voiceStartRef = useRef(0)
+  const voiceCancelRef = useRef(false)
   const currentRef = useRef(current)
   currentRef.current = current
+
+  // 卸载时收尾：停掉计时器与麦克风
+  useEffect(() => () => {
+    if (voiceTimerRef.current) clearInterval(voiceTimerRef.current)
+    if (voiceMaxTimerRef.current) clearTimeout(voiceMaxTimerRef.current)
+    try { voiceStreamRef.current?.getTracks().forEach(t => t.stop()) } catch {}
+  }, [])
 
   // 回合结束（成功或被打断）后，把「打断」按钮复位回「发送」
   useEffect(() => {
@@ -249,6 +283,94 @@ export default function ChatArea({
       return prev.filter(a => a.localId !== localId)
     })
     setAttachError('')
+  }
+
+  async function startVoice() {
+    if (recording || busy || current.kind !== 'main') return
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setAttachError('当前环境不支持录音喵，可以点 📎 选一个音频文件')
+      return
+    }
+    setAttachError('')
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const preferred = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '')
+      const recorder = preferred ? new MediaRecorder(stream, { mimeType: preferred }) : new MediaRecorder(stream)
+      voiceStreamRef.current = stream
+      voiceChunksRef.current = []
+      voiceCancelRef.current = false
+      voiceStartRef.current = Date.now()
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size) voiceChunksRef.current.push(e.data)
+      }
+      recorder.onstop = () => {
+        if (voiceTimerRef.current) { clearInterval(voiceTimerRef.current); voiceTimerRef.current = null }
+        if (voiceMaxTimerRef.current) { clearTimeout(voiceMaxTimerRef.current); voiceMaxTimerRef.current = null }
+        const duration = Date.now() - voiceStartRef.current
+        const type = recorder.mimeType || preferred || 'audio/webm'
+        const chunks = voiceChunksRef.current
+        voiceChunksRef.current = []
+        try { voiceStreamRef.current?.getTracks().forEach(t => t.stop()) } catch {}
+        voiceStreamRef.current = null
+        mediaRecorderRef.current = null
+        setRecording(false)
+        setRecordSeconds(0)
+        if (voiceCancelRef.current) {
+          voiceCancelRef.current = false
+          return
+        }
+        if (duration < 500) {
+          setAttachError('说话时间太短啦，再说久一点喵')
+          return
+        }
+        const blob = new Blob(chunks, { type })
+        const ext = type.includes('mp4') ? 'm4a' : 'webm'
+        const file = new File([blob], `语音_${Date.now()}.${ext}`, { type })
+        const att = {
+          localId: `local_${Date.now()}_voice`,
+          fileName: file.name,
+          mime: type || 'audio/webm',
+          kind: 'audio',
+          size: file.size,
+          file,
+          previewUrl: '',
+        }
+        void submitTurn('', [att])
+      }
+      mediaRecorderRef.current = recorder
+      recorder.start()
+      setRecording(true)
+      setRecordSeconds(0)
+      voiceTimerRef.current = setInterval(() => {
+        setRecordSeconds(Math.floor((Date.now() - voiceStartRef.current) / 1000))
+      }, 250)
+      voiceMaxTimerRef.current = setTimeout(() => stopVoice(false), VOICE_MAX_MS)
+    } catch (err) {
+      try { voiceStreamRef.current?.getTracks().forEach(t => t.stop()) } catch {}
+      voiceStreamRef.current = null
+      mediaRecorderRef.current = null
+      setRecording(false)
+      setAttachError(
+        err?.name === 'NotAllowedError' || err?.name === 'SecurityError'
+          ? '麦克风权限被拒绝，看看系统隐私设置里有没有放行喵'
+          : `录音启动失败：${err?.message || err}`
+      )
+    }
+  }
+
+  function stopVoice(cancel = false) {
+    voiceCancelRef.current = !!cancel
+    if (voiceTimerRef.current) { clearInterval(voiceTimerRef.current); voiceTimerRef.current = null }
+    if (voiceMaxTimerRef.current) { clearTimeout(voiceMaxTimerRef.current); voiceMaxTimerRef.current = null }
+    const recorder = mediaRecorderRef.current
+    if (recorder && recorder.state !== 'inactive') {
+      try { recorder.stop() } catch {}
+    } else {
+      setRecording(false)
+      setRecordSeconds(0)
+    }
   }
 
   async function handleSend() {
@@ -408,73 +530,117 @@ export default function ChatArea({
                 style={{ display: 'none' }}
                 onChange={(e) => { addFiles(e.target.files); e.target.value = '' }}
               />
-              <Button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={busy}
-                flexShrink={0}
-                title="添加图片 / 文件"
-                aria-label="添加图片或文件"
-                px={3}
-                h="40px"
-                borderRadius="12px"
-                borderWidth={ui.dividerWidth}
-                borderColor={ui.canvas.borderStrong}
-                bg={ui.canvas.surface}
-                color={ui.canvas.subtext}
-                _hover={{ bg: ui.canvas.surfaceMuted }}
-                _disabled={{ bg: ui.canvas.surfaceMuted, color: ui.canvas.muted, cursor: 'not-allowed' }}
-              >
-                📎
-              </Button>
-              <Textarea
-                flex={1}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="输入消息，Shift+Enter 换行，Enter 发送…"
-                disabled={busy}
-                rows={1}
-                resize="none"
-                maxH="120px"
-                fontSize="15px"
-                lineHeight={1.5}
-                borderWidth={ui.dividerWidth}
-                borderRadius="12px"
-                bg={ui.canvas.surface}
-                color={ui.canvas.text}
-                borderColor={ui.canvas.borderStrong}
-                _placeholder={{ color: ui.canvas.placeholder }}
-                _focus={{ borderColor: ui.accent.base, boxShadow: `0 0 0 1px ${ui.accent.base}` }}
-              />
-              {busy ? (
-                <Button
-                  onClick={handleInterrupt}
-                  disabled={interrupting}
-                  flexShrink={0}
-                  bg={ui.danger.base}
-                  color={ui.danger.on}
-                  _hover={{ bg: ui.danger.strong }}
-                  _active={{ bg: ui.danger.strong }}
-                  _focusVisible={{ outline: `2px solid ${ui.danger.base}`, outlineOffset: '2px' }}
-                  _disabled={{ bg: ui.canvas.surfaceMuted, color: ui.canvas.muted, cursor: 'not-allowed' }}
-                >
-                  {interrupting ? '打断中…' : '打断'}
-                </Button>
+              {recording ? (
+                <>
+                  <Button
+                    onClick={() => stopVoice(false)}
+                    flexShrink={0}
+                    title="停止并发送语音"
+                    bg={ui.danger.base}
+                    color={ui.danger.on}
+                    _hover={{ bg: ui.danger.strong }}
+                    _active={{ bg: ui.danger.strong }}
+                    _focusVisible={{ outline: `2px solid ${ui.danger.base}`, outlineOffset: '2px' }}
+                  >
+                    ■ {formatRecordTime(recordSeconds)} 发送
+                  </Button>
+                  <Box
+                    flex={1}
+                    h="40px"
+                    display="flex"
+                    alignItems="center"
+                    px={3}
+                    fontSize="14px"
+                    color={ui.canvas.subtext}
+                    bg={ui.canvas.surfaceMuted}
+                    borderRadius="12px"
+                    borderWidth={ui.dividerWidth}
+                    borderColor={ui.canvas.border}
+                  >
+                    🎙️ 正在录音…（最长 28 秒，点左边发送）
+                  </Box>
+                  <Button
+                    onClick={() => stopVoice(true)}
+                    flexShrink={0}
+                    title="取消录音"
+                    {...toolButton}
+                  >
+                    取消
+                  </Button>
+                </>
               ) : (
-                <Button
-                  colorPalette="green"
-                  onClick={handleSend}
-                  disabled={!input.trim() && attachments.length === 0}
-                  flexShrink={0}
-                  bg={ui.accent.base}
-                  color={ui.accent.on}
-                  _hover={{ bg: ui.accent.strong }}
-                  _active={{ bg: ui.accent.strong }}
-                  _focusVisible={{ outline: `2px solid ${ui.accent.base}`, outlineOffset: '2px' }}
-                  _disabled={{ bg: ui.canvas.surfaceMuted, color: ui.canvas.muted, cursor: 'not-allowed' }}
-                >
-                  发送
-                </Button>
+                <>
+                  <Button
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={busy}
+                    flexShrink={0}
+                    title="添加图片 / 文件"
+                    aria-label="添加图片或文件"
+                    {...toolButton}
+                  >
+                    📎
+                  </Button>
+                  <Textarea
+                    flex={1}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    placeholder="输入消息，Shift+Enter 换行，Enter 发送…"
+                    disabled={busy}
+                    rows={1}
+                    resize="none"
+                    maxH="120px"
+                    fontSize="15px"
+                    lineHeight={1.5}
+                    borderWidth={ui.dividerWidth}
+                    borderRadius="12px"
+                    bg={ui.canvas.surface}
+                    color={ui.canvas.text}
+                    borderColor={ui.canvas.borderStrong}
+                    _placeholder={{ color: ui.canvas.placeholder }}
+                    _focus={{ borderColor: ui.accent.base, boxShadow: `0 0 0 1px ${ui.accent.base}` }}
+                  />
+                  <Button
+                    onClick={startVoice}
+                    disabled={busy}
+                    flexShrink={0}
+                    title="语音输入：点一下开始录音，再点发送"
+                    aria-label="语音输入"
+                    {...toolButton}
+                  >
+                    🎤
+                  </Button>
+                  {busy ? (
+                    <Button
+                      onClick={handleInterrupt}
+                      disabled={interrupting}
+                      flexShrink={0}
+                      bg={ui.danger.base}
+                      color={ui.danger.on}
+                      _hover={{ bg: ui.danger.strong }}
+                      _active={{ bg: ui.danger.strong }}
+                      _focusVisible={{ outline: `2px solid ${ui.danger.base}`, outlineOffset: '2px' }}
+                      _disabled={{ bg: ui.canvas.surfaceMuted, color: ui.canvas.muted, cursor: 'not-allowed' }}
+                    >
+                      {interrupting ? '打断中…' : '打断'}
+                    </Button>
+                  ) : (
+                    <Button
+                      colorPalette="green"
+                      onClick={handleSend}
+                      disabled={!input.trim() && attachments.length === 0}
+                      flexShrink={0}
+                      bg={ui.accent.base}
+                      color={ui.accent.on}
+                      _hover={{ bg: ui.accent.strong }}
+                      _active={{ bg: ui.accent.strong }}
+                      _focusVisible={{ outline: `2px solid ${ui.accent.base}`, outlineOffset: '2px' }}
+                      _disabled={{ bg: ui.canvas.surfaceMuted, color: ui.canvas.muted, cursor: 'not-allowed' }}
+                    >
+                      发送
+                    </Button>
+                  )}
+                </>
               )}
             </HStack>
           </VStack>

@@ -285,6 +285,18 @@ function createWindow() {
   })
 
   loadRenderer()
+
+  // 语音输入需要麦克风权限：只给本窗口的 media 放行
+  try {
+    const ses = win.webContents.session
+    const allowMedia = (wc, permission) => permission === 'media' && wc === win?.webContents
+    ses.setPermissionCheckHandler((wc, permission) => allowMedia(wc, permission))
+    ses.setPermissionRequestHandler((wc, permission, callback) => {
+      callback(allowMedia(wc, permission))
+    })
+  } catch (err) {
+    console.warn('[main] 麦克风权限处理器设置失败:', err?.message || err)
+  }
 }
 
 function viteIsRunning() {
