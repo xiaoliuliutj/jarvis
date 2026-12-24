@@ -117,6 +117,8 @@ export default function ChatArea({
   const [imagePreview, setImagePreview] = useState(null)
   const [recording, setRecording] = useState(false)
   const [recordSeconds, setRecordSeconds] = useState(0)
+  const [dragOver, setDragOver] = useState(false)
+  const dragDepthRef = useRef(0)
   const pendingRef = useRef(null)
   const scrollContainerRef = useRef(null)
   const fileInputRef = useRef(null)
@@ -283,6 +285,54 @@ export default function ChatArea({
       return prev.filter(a => a.localId !== localId)
     })
     setAttachError('')
+  }
+
+  function isFileDrag(e) {
+    return Array.from(e.dataTransfer?.types || []).includes('Files')
+  }
+
+  function handleDragEnter(e) {
+    if (current.kind !== 'main' || !isFileDrag(e)) return
+    e.preventDefault()
+    dragDepthRef.current += 1
+    setDragOver(true)
+  }
+
+  function handleDragOver(e) {
+    if (current.kind !== 'main' || !isFileDrag(e)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+  }
+
+  function handleDragLeave(e) {
+    if (current.kind !== 'main' || !isFileDrag(e)) return
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setDragOver(false)
+  }
+
+  function handleDrop(e) {
+    if (current.kind !== 'main') return
+    e.preventDefault()
+    dragDepthRef.current = 0
+    setDragOver(false)
+    const files = e.dataTransfer?.files
+    if (files?.length) addFiles(files)
+  }
+
+  // 粘贴截图/文件：剪贴板里的图片更名成「截图_…」
+  function handlePaste(e) {
+    const clipFiles = Array.from(e.clipboardData?.files || [])
+    if (!clipFiles.length) return
+    e.preventDefault()
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+    const files = clipFiles.map((file, i) => {
+      if (file.type?.startsWith('image/') && (!file.name || /^image\.\w+$/i.test(file.name))) {
+        const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')
+        return new File([file], `截图_${stamp}_${i + 1}.${ext}`, { type: file.type })
+      }
+      return file
+    })
+    addFiles(files)
   }
 
   async function startVoice() {
@@ -475,7 +525,19 @@ export default function ChatArea({
 
   return (
     <>
-      <VStack flex={1} h="100%" minH={0} bg={ui.canvas.bg} gap={0} overflow="hidden">
+      <VStack
+        flex={1}
+        h="100%"
+        minH={0}
+        bg={ui.canvas.bg}
+        gap={0}
+        overflow="hidden"
+        position="relative"
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
         <Box
           ref={scrollContainerRef}
           flex={1}
@@ -585,6 +647,7 @@ export default function ChatArea({
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={handleKeyDown}
+                    onPaste={handlePaste}
                     placeholder="输入消息，Shift+Enter 换行，Enter 发送…"
                     disabled={busy}
                     rows={1}
@@ -644,6 +707,25 @@ export default function ChatArea({
               )}
             </HStack>
           </VStack>
+        )}
+        {dragOver && !isUserSession && (
+          <Box
+            position="absolute"
+            inset={0}
+            zIndex={200}
+            bg="rgba(247, 250, 246, 0.88)"
+            borderWidth="2px"
+            borderStyle="dashed"
+            borderColor={ui.accent.base}
+            display="flex"
+            alignItems="center"
+            justifyContent="center"
+            pointerEvents="none"
+          >
+            <Text fontSize="16px" fontWeight={600} color={ui.accent.strong}>
+              松手发送图片 / 文件
+            </Text>
+          </Box>
         )}
       </VStack>
       <ImageLightbox image={imagePreview} onClose={() => setImagePreview(null)} />
