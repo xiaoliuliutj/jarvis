@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('jarvis', {
   getSessionInfo: () => ipcRenderer.invoke('get-session-info'),
   readSessionMessages: (sessionId) => ipcRenderer.invoke('read-session-messages', { sessionId }),
   openMedia: (mediaId) => ipcRenderer.invoke('open-media', { mediaId }),
+  getSessionStatus: (sessionId) => ipcRenderer.invoke('get-session-status', { sessionId }),
 
   // 配置 / agent 元数据（不暴露凭证）
   getConfig: () => ipcRenderer.invoke('get-config'),

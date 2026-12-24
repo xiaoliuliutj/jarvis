@@ -237,6 +237,7 @@ async function initCore() {
     schedule: await imp('core/schedule.mjs'),
     appStore: await imp('core/app-store.mjs'),
     files: await imp('core/files.mjs'),
+    state: await imp('core/state.mjs'),
   }
 }
 
@@ -539,6 +540,28 @@ ipcMain.handle('open-media', async (_event, { mediaId } = {}) => {
   if (!item || !fs.existsSync(item.filePath)) return { ok: false, error: '文件不存在或已清理' }
   const error = await shell.openPath(item.filePath)
   return error ? { ok: false, error } : { ok: true }
+})
+
+// 顶栏状态：上下文窗口用量 + Jarvis 当前心情（与 App 端 /api/v1/context、/api/v1/mood 对应）
+ipcMain.handle('get-session-status', (_event, { sessionId } = {}) => {
+  const current = core.store.getCurrentSession(PC_MAIN_ID)
+  const sid = sessionId || current?.sessionId || ''
+  let context = null
+  try { context = sid ? core.appStore.getSessionContext(PC_MAIN_ID, sid) : null } catch {}
+  let mood = null
+  try {
+    const def = core.state.readDefinition()
+    const st = core.state.readState(PC_MAIN_ID, def)
+    const view = core.state.evaluateState(st, new Date(), def)
+    mood = {
+      mood: Math.max(-2, Math.min(2, Number(st.mood) || 0)),
+      state: view.stateLabel || '',
+      special: view.special || '',
+      energy: Math.round(Number(st.energy) || 0),
+      affection: Math.round(Number(st.affection) || 0),
+    }
+  } catch {}
+  return { sessionId: sid, context, mood }
 })
 
 // 用户会话：PC UI 只读展示
