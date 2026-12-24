@@ -304,8 +304,9 @@ export default function ChatArea({
     e.dataTransfer.dropEffect = 'copy'
   }
 
-  function handleDragLeave(e) {
-    if (current.kind !== 'main' || !isFileDrag(e)) return
+  function handleDragLeave() {
+    if (current.kind !== 'main') return
+    if (dragDepthRef.current <= 0) return
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
     if (dragDepthRef.current === 0) setDragOver(false)
   }
@@ -321,7 +322,15 @@ export default function ChatArea({
 
   // 粘贴截图/文件：剪贴板里的图片更名成「截图_…」
   function handlePaste(e) {
-    const clipFiles = Array.from(e.clipboardData?.files || [])
+    const clipFiles = []
+    for (const item of Array.from(e.clipboardData?.items || [])) {
+      if (item.kind !== 'file') continue
+      const file = item.getAsFile()
+      if (file) clipFiles.push(file)
+    }
+    if (!clipFiles.length) {
+      for (const file of Array.from(e.clipboardData?.files || [])) clipFiles.push(file)
+    }
     if (!clipFiles.length) return
     e.preventDefault()
     const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
