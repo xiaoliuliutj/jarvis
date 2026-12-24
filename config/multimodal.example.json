@@ -1,0 +1,42 @@
+{
+  "_comment": "多模态能力配置模板。真实文件保存为 config/multimodal.json（不入库）。每个能力独立配 provider / baseUrl / apiKey / model，按能力拆分 Key 便于用量审计。环境变量 JARVIS_MULTIMODAL_CONFIG 可指向其他配置文件。",
+  "capabilities": {
+    "imageUnderstanding": {
+      "provider": "aliyun",
+      "baseUrl": "https://<workspace-id>.cn-beijing.maas.aliyuncs.com",
+      "apiKey": "sk-REPLACE_ME",
+      "model": "qwen3.8-omni-flash"
+    },
+    "videoUnderstanding": {
+      "provider": "aliyun",
+      "baseUrl": "https://<workspace-id>.cn-beijing.maas.aliyuncs.com",
+      "apiKey": "sk-REPLACE_ME",
+      "model": "qwen3.8-omni-flash"
+    },
+    "speechUnderstanding": {
+      "provider": "aliyun",
+      "baseUrl": "https://<workspace-id>.cn-beijing.maas.aliyuncs.com",
+      "apiKey": "sk-REPLACE_ME",
+      "model": "qwen-audio-3.0-asr-flash"
+    },
+    "imageGeneration": {
+      "provider": "aliyun",
+      "baseUrl": "https://<workspace-id>.cn-beijing.maas.aliyuncs.com",
+      "apiKey": "sk-REPLACE_ME",
+      "model": "qwen-image-3.0"
+    },
+    "videoGeneration": {
+      "provider": "aliyun",
+      "baseUrl": "https://<workspace-id>.cn-beijing.maas.aliyuncs.com",
+      "apiKey": "sk-REPLACE_ME",
+      "model": "wan3.0-video"
+    },
+    "speechGeneration": {
+      "provider": "aliyun",
+      "baseUrl": "https://<workspace-id>.cn-beijing.maas.aliyuncs.com",
+      "apiKey": "sk-REPLACE_ME",
+      "model": "qwen-audio-3.1-tts-plus",
+      "voice": "longanlingxin_v3.1"
+    }
+  }
+}

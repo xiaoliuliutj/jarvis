@@ -1,18 +1,22 @@
 /**
- * 语音能力（智谱 GLM-ASR / GLM-TTS）。
+ * 语音能力（语音理解 / 语音生成）。
  *
- * - transcribeAudio：语音转文字（glm-asr-2512，multipart，≤30s/25MB）
- * - synthesizeSpeech：文字转语音（glm-tts，返回 wav Buffer）
+ * 优先走 config/multimodal.json 的 capabilities.speechUnderstanding /
+ * capabilities.speechGeneration（当前默认 aliyun：qwen-audio-3.0-asr-flash /
+ * qwen-audio-3.1-tts-plus）。
+ * 未配置多模态时回退旧逻辑：智谱 GLM-ASR / GLM-TTS（Key 来自
+ * credentials.json → imagegen.zhipu.apiKey 或环境变量 ZHIPU_API_KEY）。
  *
- * API Key 复用 credentials.json 里的 imagegen.zhipu.apiKey（或环境变量 ZHIPU_API_KEY）；
- * 不打印、不外传凭证。失败时抛错，由调用方决定降级（只发文字等）。
+ * - transcribeAudio：语音转文字
+ * - synthesizeSpeech / synthesizeSpeechResult：文字转语音（wav Buffer）
+ *
+ * 不打印、不外传凭证；失败时抛错，由调用方决定降级（只发文字等）。
  */
 
-import fs from 'fs'
-import os from 'os'
-import path from 'path'
-import { execFileSync } from 'child_process'
 import { loadCredentials } from './config.mjs'
+import { normalizeToMp3 } from './audio-utils.mjs'
+import { getCapabilityConfig } from './multimodal/config.mjs'
+import * as aliyun from './multimodal/aliyun.mjs'
 
 const ZHIPU_BASE = 'https://open.bigmodel.cn/api/paas/v4'
 const ASR_MODEL = 'glm-asr-2512'
@@ -29,8 +33,22 @@ function getZhipuKey() {
   }
 }
 
+function getSpeechCapConfig(capability) {
+  try {
+    return getCapabilityConfig(capability)
+  } catch {
+    return null
+  }
+}
+
+function isAliyunReady(cfg) {
+  return !!(cfg && cfg.provider === 'aliyun' && cfg.apiKey && cfg.baseUrl)
+}
+
 export function hasVoiceConfig() {
-  return !!getZhipuKey()
+  return isAliyunReady(getSpeechCapConfig('speechUnderstanding'))
+    || isAliyunReady(getSpeechCapConfig('speechGeneration'))
+    || !!getZhipuKey()
 }
 
 /** 去掉 Markdown/链接/代码块等不适合朗读的东西，截断到 TTS 上限。 */
@@ -46,48 +64,6 @@ export function textForSpeech(raw) {
   return t
 }
 
-function findFfmpeg() {
-  const envDir = process.env.JARVIS_FFMPEG_DIR || ''
-  const root = process.env.JARVIS_ROOT || path.resolve(import.meta.dirname, '..')
-  const candidates = [
-    envDir ? path.join(envDir, 'bin', 'ffmpeg.exe') : '',
-    envDir ? path.join(envDir, 'ffmpeg.exe') : '',
-    path.join(root, 'tools', 'ffmpeg', 'bin', 'ffmpeg.exe'),
-    path.join(root, 'tools', 'ffmpeg', 'bin', 'ffmpeg'),
-  ].filter(Boolean)
-  for (const f of candidates) if (fs.existsSync(f)) return f
-  try {
-    const which = process.platform === 'win32' ? 'where.exe' : 'which'
-    const out = execFileSync(which, ['ffmpeg'], { encoding: 'utf-8', timeout: 5000, windowsHide: true })
-      .split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0]
-    if (out && fs.existsSync(out)) return out
-  } catch {}
-  return ''
-}
-
-/** 把任意音频转成 mp3（智谱 ASR 不支持 m4a/webm 等容器，只收 wav/mp3 等）。 */
-function normalizeToMp3(buffer, fileName) {
-  const ext = path.extname(String(fileName || '')).toLowerCase()
-  if (ext === '.mp3' || ext === '.wav') return { buffer, fileName: `voice${ext}`, mime: ext === '.wav' ? 'audio/wav' : 'audio/mpeg' }
-  const ffmpeg = findFfmpeg()
-  if (!ffmpeg) return { buffer, fileName: `voice${ext || '.m4a'}`, mime: 'application/octet-stream' }
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-voice-'))
-  const input = path.join(tmpDir, `input${ext || '.audio'}`)
-  const output = path.join(tmpDir, 'voice.mp3')
-  try {
-    fs.writeFileSync(input, buffer)
-    execFileSync(ffmpeg, ['-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '48k', output], {
-      stdio: 'ignore',
-      timeout: 60_000,
-      windowsHide: true,
-    })
-    if (!fs.existsSync(output)) throw new Error('转换后没有输出文件')
-    return { buffer: fs.readFileSync(output), fileName: 'voice.mp3', mime: 'audio/mpeg' }
-  } finally {
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
-  }
-}
-
 /**
  * 语音转文字。
  * @param {Buffer} buffer 音频数据
@@ -96,10 +72,21 @@ function normalizeToMp3(buffer, fileName) {
  * @returns {Promise<string>} 转写文本
  */
 export async function transcribeAudio(buffer, fileName = 'voice.m4a', mime = 'audio/mp4') {
-  const apiKey = getZhipuKey()
-  if (!apiKey) throw new Error('未配置语音识别 API Key')
   if (!buffer || !buffer.length) throw new Error('音频为空')
   if (buffer.length > 25 * 1024 * 1024) throw new Error('音频超过 25MB 限制')
+
+  const cfg = getSpeechCapConfig('speechUnderstanding')
+  if (isAliyunReady(cfg)) {
+    try {
+      const text = await aliyun.transcribeAudio(cfg, { buffer, fileName, mime })
+      return String(text || '').trim()
+    } catch (err) {
+      throw new Error(`语音识别失败：${err.message}`)
+    }
+  }
+
+  const apiKey = getZhipuKey()
+  if (!apiKey) throw new Error('未配置语音识别 API Key')
   const norm = normalizeToMp3(buffer, fileName)
   const form = new FormData()
   form.append('model', ASR_MODEL)
@@ -122,16 +109,26 @@ export async function transcribeAudio(buffer, fileName = 'voice.m4a', mime = 'au
 }
 
 /**
- * 文字转语音（wav）。
+ * 文字转语音（详细结果：buffer + mimeType + provider + model）。
  * @param {string} text
- * @param {{voice?: string, speed?: number}} opts
- * @returns {Promise<Buffer>}
+ * @param {{voice?: string, model?: string, speed?: number}} opts
  */
-export async function synthesizeSpeech(text, opts = {}) {
-  const apiKey = getZhipuKey()
-  if (!apiKey) throw new Error('未配置语音合成 API Key')
+export async function synthesizeSpeechResult(text, opts = {}) {
   const input = textForSpeech(text)
   if (!input) throw new Error('没有可朗读的文本')
+
+  const cfg = getSpeechCapConfig('speechGeneration')
+  if (isAliyunReady(cfg)) {
+    try {
+      const r = await aliyun.synthesizeSpeech(cfg, { text: input, voice: opts.voice, model: opts.model })
+      return { ...r, provider: 'aliyun' }
+    } catch (err) {
+      throw new Error(`语音合成失败：${err.message}`)
+    }
+  }
+
+  const apiKey = getZhipuKey()
+  if (!apiKey) throw new Error('未配置语音合成 API Key')
   const body = {
     model: TTS_MODEL,
     input,
@@ -160,9 +157,27 @@ export async function synthesizeSpeech(text, opts = {}) {
     let data = null
     try { data = JSON.parse(raw) } catch {}
     const b64 = data?.data ?? data?.audio ?? data?.content
-    if (b64) return Buffer.from(String(b64).replace(/^data:audio\/\w+;base64,/, ''), 'base64')
+    if (b64) {
+      return {
+        buffer: Buffer.from(String(b64).replace(/^data:audio\/\w+;base64,/, ''), 'base64'),
+        mimeType: 'audio/wav',
+        provider: 'zhipu',
+        model: TTS_MODEL,
+      }
+    }
     throw new Error(`语音合成返回了 JSON 而非音频：${raw.slice(0, 120)}`)
   }
   const ab = await res.arrayBuffer()
-  return Buffer.from(ab)
+  return { buffer: Buffer.from(ab), mimeType: 'audio/wav', provider: 'zhipu', model: TTS_MODEL }
+}
+
+/**
+ * 文字转语音（wav）。
+ * @param {string} text
+ * @param {{voice?: string, model?: string, speed?: number}} opts
+ * @returns {Promise<Buffer>}
+ */
+export async function synthesizeSpeech(text, opts = {}) {
+  const r = await synthesizeSpeechResult(text, opts)
+  return r.buffer
 }
