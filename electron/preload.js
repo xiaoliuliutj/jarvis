@@ -2,11 +2,12 @@
  * 预加载脚本：渲染进程与主进程的唯一桥。
  *
  * 新架构只暴露：
- *   - 主会话发送/流事件
+ *   - 主会话发送/流事件（含图片/文件/语音等附件）
  *   - 主会话历史
  *   - 用户（principal）会话只读列表/历史
  *   - Bridge 实时事件
  *   - main cron 事件
+ *   - 媒体文件打开
  */
 
 const { contextBridge, ipcRenderer } = require('electron')
@@ -19,7 +20,7 @@ function subscribe(channel, callback) {
 
 contextBridge.exposeInMainWorld('jarvis', {
   // 主会话
-  sendMessage: ({ prompt, sessionId }) => ipcRenderer.invoke('send-message', { prompt, sessionId }),
+  sendMessage: ({ prompt, sessionId, attachments }) => ipcRenderer.invoke('send-message', { prompt, sessionId, attachments }),
   interruptTurn: () => ipcRenderer.invoke('interrupt-turn'),
   onStreamText: (cb) => subscribe('stream-text', cb),
   onStreamTool: (cb) => subscribe('stream-tool', cb),
@@ -28,6 +29,7 @@ contextBridge.exposeInMainWorld('jarvis', {
   getMainSession: () => ipcRenderer.invoke('get-main-session'),
   getSessionInfo: () => ipcRenderer.invoke('get-session-info'),
   readSessionMessages: (sessionId) => ipcRenderer.invoke('read-session-messages', { sessionId }),
+  openMedia: (mediaId) => ipcRenderer.invoke('open-media', { mediaId }),
 
   // 配置 / agent 元数据（不暴露凭证）
   getConfig: () => ipcRenderer.invoke('get-config'),

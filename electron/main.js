@@ -7,14 +7,28 @@
  * 所有 Agent 逻辑都通过 core/* 模块；这里只做窗口、IPC、Bridge WS。
  */
 
-const { app, BrowserWindow, ipcMain } = require('electron')
+const { app, BrowserWindow, ipcMain, protocol, shell } = require('electron')
 const path = require('path')
 const http = require('http')
 const fs = require('fs')
 const { pathToFileURL } = require('url')
+const { inferMime, mediaKindOf } = require('./media-utils')
 
 const APP_DIR = path.resolve(__dirname, '..')
 const PC_MAIN_ID = 'pc-main'
+
+// 媒体文件自定义协议：渲染进程用 jarvis-media://media/<mediaId> 访问
+// app-store 里保存的附件（用户发的图片/文件 + Jarvis 生成的文件）。
+const MEDIA_SCHEME = 'jarvis-media'
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: MEDIA_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+  },
+])
+
+const MAX_ATTACHMENTS_PER_MESSAGE = 3
+const MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024
 
 let core = null
 let mainCron = null
@@ -159,7 +173,34 @@ async function initCore() {
     cron: await imp('core/cron.mjs'),
     cronInfo: await imp('core/cron-info.mjs'),
     schedule: await imp('core/schedule.mjs'),
+    appStore: await imp('core/app-store.mjs'),
+    files: await imp('core/files.mjs'),
   }
+}
+
+/** 注册媒体协议：jarvis-media://media/<mediaId> → pc-main 在 app-store 里保存的媒体文件 */
+function registerMediaProtocol() {
+  protocol.handle(MEDIA_SCHEME, (request) => {
+    try {
+      const url = new URL(request.url)
+      const id = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+      const item = id ? core?.appStore?.getMedia(PC_MAIN_ID, id) : null
+      if (!item || !fs.existsSync(item.filePath)) {
+        return new Response('media not found', { status: 404 })
+      }
+      const data = fs.readFileSync(item.filePath)
+      return new Response(data, {
+        status: 200,
+        headers: {
+          'content-type': item.mime || inferMime(item.fileName),
+          'cache-control': 'no-store',
+        },
+      })
+    } catch (err) {
+      console.error('[media] 读取失败:', err?.message || err)
+      return new Response('media error', { status: 500 })
+    }
+  })
 }
 
 // ── 窗口 ──────────────────────────────────────────────────────────────────────
@@ -324,6 +365,7 @@ app.whenReady().then(async () => {
   }
 
   await initCore()
+  registerMediaProtocol()
   createWindow()
   startMainCron()
   connectBridgeWS()
@@ -338,12 +380,66 @@ ipcMain.on('close-window', () => win?.close())
 
 // ── 主会话 IPC ────────────────────────────────────────────────────────────────
 
-ipcMain.handle('send-message', async (event, { prompt, sessionId }) => {
+/**
+ * 把渲染进程传来的附件整理成：
+ *   - inbound: [{kind, fileName, mime, buffer}] → core/files.prepareInbound 落盘、解析预览 / 语音转写
+ *   - media:   [{id, fileName, kind, mime, size}] → 写进消息记录，供 UI 渲染媒体
+ */
+function prepareIncomingAttachments(attachments) {
+  const list = Array.isArray(attachments) ? attachments : []
+  const inbound = []
+  const media = []
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue
+    if (inbound.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+      return { error: `一条消息最多 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件` }
+    }
+    let buffer = null
+    try {
+      if (Buffer.isBuffer(raw.data)) buffer = raw.data
+      else if (raw.data instanceof ArrayBuffer) buffer = Buffer.from(new Uint8Array(raw.data))
+      else if (ArrayBuffer.isView(raw.data)) buffer = Buffer.from(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength)
+    } catch {}
+    if (!buffer || !buffer.length) continue
+    const fileName = core.files.sanitizeFileName(raw.fileName || 'file')
+    if (buffer.length > MAX_ATTACHMENT_SIZE) {
+      return { error: `「${fileName}」超过 20MB，发不了喵` }
+    }
+    const mime = String(raw.mime || '').slice(0, 100) || inferMime(fileName)
+    const kind = mediaKindOf(mime, fileName)
+    inbound.push({ kind, fileName, mime, buffer })
+  }
+  for (const item of inbound) {
+    const saved = core.appStore.saveMedia(PC_MAIN_ID, {
+      fileName: item.fileName,
+      mime: item.mime,
+      buffer: item.buffer,
+    })
+    media.push({ id: saved.id, fileName: saved.fileName, kind: item.kind, mime: saved.mime, size: saved.size })
+  }
+  return { inbound, media }
+}
+
+ipcMain.handle('send-message', async (event, payload = {}) => {
+  const { prompt, sessionId, attachments } = payload || {}
+  const text = typeof prompt === 'string' ? prompt : ''
+  const prepared = prepareIncomingAttachments(attachments)
+  if (prepared.error) {
+    return { text: prepared.error, cost: 0, turns: 0, isError: true, sessionId: sessionId || null }
+  }
+  if (!text.trim() && !prepared.inbound.length) {
+    return { text: '消息是空的喵～', cost: 0, turns: 0, isError: true, sessionId: sessionId || null }
+  }
+  const attachmentBlock = prepared.inbound.length
+    ? await core.files.prepareInbound(PC_MAIN_ID, prepared.inbound)
+    : ''
+  const fullPrompt = [text, attachmentBlock].filter(Boolean).join('\n\n')
   return withMainTurn(() => core.conversation.runTurn({
     principalId: PC_MAIN_ID,
-    prompt,
+    prompt: fullPrompt,
     // PC 主会话也把用户原文传下去：自动记忆兜底只认它，避免把内部时间/心情/cron 行写进长期记忆。
-    displayText: prompt,
+    displayText: text,
+    userAttachments: prepared.media,
     sessionId: sessionId || null,
     emit: (ev) => {
       if (ev.type === 'text') event.sender.send('stream-text', ev)
@@ -365,6 +461,14 @@ ipcMain.handle('get-session-info', () => ({
 ipcMain.handle('read-session-messages', (_event, { sessionId }) =>
   core.store.readMessages(PC_MAIN_ID, sessionId)
 )
+
+// 打开消息里的文件（文件卡片点击）：用系统默认程序打开
+ipcMain.handle('open-media', async (_event, { mediaId } = {}) => {
+  const item = core.appStore.getMedia(PC_MAIN_ID, String(mediaId || ''))
+  if (!item || !fs.existsSync(item.filePath)) return { ok: false, error: '文件不存在或已清理' }
+  const error = await shell.openPath(item.filePath)
+  return error ? { ok: false, error } : { ok: true }
+})
 
 // 用户会话：PC UI 只读展示
 ipcMain.handle('get-user-sessions', () => {
