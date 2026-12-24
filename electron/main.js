@@ -159,6 +159,68 @@ async function withMainTurn(fn) {
   }
 }
 
+// ── 发件箱投递 ────────────────────────────────────────────────────────────────
+// image_gen / abstract_image / screenshot / file_builder / ledger 等工具会把生成的
+// 图片和文件放进 userdata/pc-main/files/outbox。App 端由 bridge 的 deliverOutbox 发送，
+// PC 主会话在 Electron 里跑，没有 adapter —— 这里在回合结束后把它们转成会话里的
+// file 消息（媒体存 app-store），UI 按图片/文件消息渲染。
+
+function deliverMainOutbox(sessionId) {
+  if (!sessionId) return []
+  let files = []
+  try {
+    files = core.files.listOutboxFiles(PC_MAIN_ID)
+  } catch (err) {
+    console.error('[outbox] 读取失败:', err?.message || err)
+    return []
+  }
+  if (!files.length) return []
+  const delivered = []
+  for (const file of files) {
+    try {
+      const buffer = fs.readFileSync(file.path)
+      if (!buffer.length) {
+        core.files.markOutboxSent(PC_MAIN_ID, file.path)
+        continue
+      }
+      const mime = inferMime(file.name)
+      const kind = mediaKindOf(mime, file.name)
+      const saved = core.appStore.saveMedia(PC_MAIN_ID, { fileName: file.name, mime, buffer })
+      const record = {
+        type: 'file',
+        mediaId: saved.id,
+        fileName: saved.fileName,
+        kind,
+        mime: saved.mime,
+        size: buffer.length,
+        timestamp: new Date().toISOString(),
+      }
+      core.store.appendMessage(PC_MAIN_ID, sessionId, record)
+      core.files.markOutboxSent(PC_MAIN_ID, file.path)
+      delivered.push(record)
+    } catch (err) {
+      console.error('[outbox] 文件投递失败:', file.name, err?.message || err)
+    }
+  }
+  if (delivered.length) {
+    try { core.store.touchSession(PC_MAIN_ID, sessionId) } catch {}
+  }
+  return delivered
+}
+
+/** 主会话回合统一入口：跑完 runTurn 后把发件箱文件投递成会话里的 file 消息（聊天与 cron 共用） */
+function runMainTurn(args) {
+  return withMainTurn(async () => {
+    const result = await core.conversation.runTurn({ principalId: PC_MAIN_ID, ...args })
+    try {
+      deliverMainOutbox(result?.sessionId)
+    } catch (err) {
+      console.error('[outbox] 投递失败:', err?.message || err)
+    }
+    return result
+  })
+}
+
 // ── core 模块加载 ─────────────────────────────────────────────────────────────
 // core 是 ESM；Electron 主进程是 CJS，用动态 import 加载。
 
@@ -291,27 +353,25 @@ function startMainCron() {
         if (prep.action !== 'ask') {
           return Promise.resolve({ text: '', isError: false, sessionId: null, scheduleConfirm: prep.action })
         }
-        return withMainTurn(() => core.conversation.runTurn({
-          principalId: principal.id,
+        return runMainTurn({
           prompt: prep.prompt,
           source: 'cron',
           taskLabel: '日程完成确认',
           cronTag: false,
           cronMeta: { taskId: task.id || '', summary: '日程完成确认', request: task.prompt || prep.prompt },
           emit: (event) => win?.webContents.send('cron-event', event),
-        })).then((res) => ({ ...res, scheduleConfirm: 'ask', scheduleId: task.scheduleId }))
+        }).then((res) => ({ ...res, scheduleConfirm: 'ask', scheduleId: task.scheduleId }))
           .catch((err) => ({ text: '', isError: true, error: err?.message || String(err), scheduleConfirm: 'ask', scheduleId: task.scheduleId }))
       }
       const summary = core.cronInfo.cronSummaryOf(task)
-      return withMainTurn(() => core.conversation.runTurn({
-        principalId: principal.id,
+      return runMainTurn({
         prompt: task.prompt,
         source: 'cron',
         taskLabel: task.id || '定时任务',
         cronTag: !task.schedule?.idleHours,
         cronMeta: { taskId: task.id || '', summary, request: task.prompt },
         emit: (event) => win?.webContents.send('cron-event', event),
-      }))
+      })
     },
     deliver: async (principal, task, result) => {
       if (task.kind === core.schedule.SCHEDULE_TASK_KIND) {
@@ -434,8 +494,7 @@ ipcMain.handle('send-message', async (event, payload = {}) => {
     ? await core.files.prepareInbound(PC_MAIN_ID, prepared.inbound)
     : ''
   const fullPrompt = [text, attachmentBlock].filter(Boolean).join('\n\n')
-  return withMainTurn(() => core.conversation.runTurn({
-    principalId: PC_MAIN_ID,
+  return runMainTurn({
     prompt: fullPrompt,
     // PC 主会话也把用户原文传下去：自动记忆兜底只认它，避免把内部时间/心情/cron 行写进长期记忆。
     displayText: text,
@@ -446,7 +505,7 @@ ipcMain.handle('send-message', async (event, payload = {}) => {
       else if (ev.type === 'tool') event.sender.send('stream-tool', ev)
       else if (ev.type === 'memory') event.sender.send('memory-event', ev)
     },
-  }))
+  })
 })
 
 // 打断当前主会话回合（ChatArea 的「打断」按钮）：中止 agent 子进程，界面收到 interrupted 结果后重载历史
