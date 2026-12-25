@@ -38,7 +38,7 @@ import {
 } from './app-store.mjs'
 import { readTranscriptUsage } from './usage-transcript.mjs'
 import { compactSessionContext } from './context-compactor.mjs'
-import { sanitizeOutgoingText } from './text-filter.mjs'
+import { sanitizeOutgoingText, splitVoiceText } from './text-filter.mjs'
 import { beginTurn, endTurn } from './turn-control.mjs'
 
 export { interruptTurn, isTurnActive, getActiveTurn } from './turn-control.mjs'
@@ -511,6 +511,15 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       text = '刚才那条没处理成功，再说一遍喵～'
     }
 
+    // 语音回复：<voice>…</voice> 里是「要念出来的口语段」，拆分出来给语音合成用；
+    // 正文去掉标签、保留内容正常显示。
+    let voiceText = ''
+    if (!result.isError && !silentTurn && !result.interrupted && text) {
+      const split = splitVoiceText(text)
+      text = split.text
+      voiceText = split.voiceText
+    }
+
     store.ensureSession(principalId, finalSessionId, {
       name: sessionName,
       isMain,
@@ -738,6 +747,7 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
 
     const finalResult = {
       text,
+      ...(voiceText ? { voiceText } : {}),
       cost: result.cost ?? 0,
       turns: result.turns ?? 0,
       isError: !!result.isError,

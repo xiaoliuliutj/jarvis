@@ -120,7 +120,15 @@ export async function synthesizeSpeechResult(text, opts = {}) {
   const cfg = getSpeechCapConfig('speechGeneration')
   if (isAliyunReady(cfg)) {
     try {
-      const r = await aliyun.synthesizeSpeech(cfg, { text: input, voice: opts.voice, model: opts.model })
+      const r = await aliyun.synthesizeSpeech(cfg, {
+        text: input,
+        voice: opts.voice,
+        model: opts.model,
+        rate: opts.rate,
+        pitch: opts.pitch,
+        volume: opts.volume,
+        instruction: opts.instruction,
+      })
       return { ...r, provider: 'aliyun' }
     } catch (err) {
       throw new Error(`语音合成失败：${err.message}`)

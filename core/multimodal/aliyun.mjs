@@ -141,17 +141,28 @@ export async function transcribeAudio(cfg, { buffer, fileName = 'voice.m4a', mim
 
 // ── 语音生成（文字转语音） ────────────────────────────────────────────────────
 
-export async function synthesizeSpeech(cfg, { text, voice, model, format = 'wav', sampleRate = 24000, timeoutMs = 120_000 }) {
+export async function synthesizeSpeech(cfg, { text, voice, model, format = 'wav', sampleRate = 24000, rate, pitch, volume, instruction, timeoutMs = 120_000 }) {
   requireBase(cfg, '语音生成')
   if (!text) throw new Error('text 不能为空')
+  const input = {
+    text: String(text),
+    voice: voice || cfg.voice || 'longanlingxin_v3.1',
+    format,
+    sample_rate: sampleRate,
+  }
+  // 语速 / 音调 / 音量 / 自然语言风格指令：调用参数优先，其次 config/multimodal.json → capabilities.speechGeneration
+  const numOf = v => (v === undefined || v === null || v === '' ? NaN : Number(v))
+  const rateVal = numOf(rate ?? cfg.rate)
+  if (Number.isFinite(rateVal)) input.rate = rateVal
+  const pitchVal = numOf(pitch ?? cfg.pitch)
+  if (Number.isFinite(pitchVal)) input.pitch = pitchVal
+  const volumeVal = numOf(volume ?? cfg.volume)
+  if (Number.isFinite(volumeVal)) input.volume = volumeVal
+  const instrVal = instruction ?? cfg.instruction
+  if (instrVal) input.instruction = String(instrVal)
   const body = {
     model: model || cfg.model || 'qwen-audio-3.1-tts-plus',
-    input: {
-      text: String(text),
-      voice: voice || cfg.voice || 'longanlingxin_v3.1',
-      format,
-      sample_rate: sampleRate,
-    },
+    input,
   }
   const data = await fetchJson(endpoint(cfg, PATHS.tts), { apiKey: cfg.apiKey, body, timeoutMs })
   const audio = data?.output?.audio || {}

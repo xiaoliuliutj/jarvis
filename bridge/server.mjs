@@ -145,12 +145,13 @@ async function sendReply(principalId, sourceType, accountId, externalUserId, res
 }
 
 /**
- * 语音回复：App 设置里开启「语音回复」后，把本轮文字回复再合成一条语音写入
- * 发件箱，随后 deliverOutbox 会把它作为音频消息发出。合成失败不影响文字回复。
+ * 语音回复：App 设置里开启「语音回复」后，把回复里 <voice>…</voice> 圈出的口语段
+ * 合成为语音写入发件箱，随后 deliverOutbox 会把它作为音频消息发出。
+ * 没有 <voice> 段或合成失败时只发文字，不影响正常回复。
  */
 async function queueVoiceReply(principalId, sourceType, result) {
   if (sourceType !== 'app') return
-  const text = String(result?.text || '').trim()
+  const text = String(result?.voiceText || '').trim()
   if (!text || result?.isError) return
   let enabled = false
   try { enabled = !!readAppSettings(principalId)?.voiceReply } catch {}
