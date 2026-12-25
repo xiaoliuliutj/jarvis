@@ -58,6 +58,12 @@ export function textForSpeech(raw) {
   t = t.replace(/!\[[^\]]*\]\([^)]*\)/g, '')
   t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
   t = t.replace(/https?:\/\/\S+/g, '')
+  // 括号里的动作/神态描写（如「（爪子拍了拍）」）不朗读；含嵌套括号时逐层剥掉
+  let prevT = ''
+  while (prevT !== t) {
+    prevT = t
+    t = t.replace(/[（(][^（(）)]*[）)]/g, '')
+  }
   t = t.replace(/[*_`#>~]+/g, '')
   t = t.replace(/\s+/g, ' ').trim()
   if (t.length > TTS_MAX_CHARS) t = t.slice(0, TTS_MAX_CHARS - 1) + '…'
