@@ -197,9 +197,9 @@ export async function synthesizeSpeech(text, opts = {}) {
 export function voiceStyleForState({ mood = 0, energy = 50, affection = 50, modifiers = [], special = '' } = {}) {
   const modIds = new Set((modifiers || []).map(m => (typeof m === 'string' ? m : m?.id)).filter(Boolean))
   let rate = 1.0
-  let pitch = 1.04 // 基础猫娘音：音调略微偏高
+  let pitch = 1.09 // 基础猫娘音：音调略高、偏清亮
   let volume = 55
-  const cues = []
+  const cues = ['音色清亮、稍微尖锐一点，带一点小刺的猫娘感']
 
   if (mood >= 1.75) { rate += 0.08; pitch += 0.08; cues.push('超级开心、元气满满又爱撒娇的猫娘语气，轻快带笑意') }
   else if (mood >= 1.1) { rate += 0.05; pitch += 0.05; cues.push('心情愉快、轻快自然的猫娘语气') }
