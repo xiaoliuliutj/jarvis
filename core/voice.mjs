@@ -205,25 +205,28 @@ export function voiceStyleForState({ mood = 0, energy = 50, affection = 50, modi
   let rate = 1.0
   let pitch = 1.09 // 基础猫娘音：音调略高、偏清亮
   let volume = 55
-  const cues = ['音色清亮、稍微尖锐一点，带一点小刺的猫娘感']
+  let tag = ''
+  const cues = [
+    '请用普通话，以活泼俏皮的年轻猫娘口吻来说，像凑在主人身边撒娇聊天：声音有笑意和起伏，语尾轻轻上扬，节奏轻快有灵气，带一点小傲娇和机灵劲儿；不要播音腔，不要平铺直叙地念稿',
+  ]
 
-  if (mood >= 1.75) { rate += 0.08; pitch += 0.08; cues.push('超级开心、元气满满又爱撒娇的猫娘语气，轻快带笑意') }
-  else if (mood >= 1.1) { rate += 0.05; pitch += 0.05; cues.push('心情愉快、轻快自然的猫娘语气') }
-  else if (mood >= 0.4) { rate += 0.02; pitch += 0.02; cues.push('愉快放松的猫娘语气') }
-  else if (mood <= -1.1) { rate -= 0.06; pitch -= 0.06; volume -= 6; cues.push('不爽、带点小脾气的猫娘语气，语气冷一点') }
-  else if (mood <= -0.4) { rate -= 0.03; pitch -= 0.03; cues.push('有点闷闷的猫娘语气') }
-  else cues.push('温柔自然的猫娘语气，像和朋友聊天')
+  if (mood >= 1.75) { rate += 0.09; pitch += 0.09; tag = '[excited]'; cues.push('超级开心雀跃，笑意藏不住，语调上扬带跳跃感，像忍不住要蹦起来撒娇') }
+  else if (mood >= 1.1) { rate += 0.06; pitch += 0.05; tag = '[excited]'; cues.push('心情很好，俏皮灵动又爱撒娇，语气轻快带笑') }
+  else if (mood >= 0.4) { rate += 0.03; pitch += 0.03; tag = '[mischievously]'; cues.push('心情愉快，语气俏皮带点小坏笑，活泼自然') }
+  else if (mood <= -1.1) { rate -= 0.06; pitch -= 0.06; volume -= 6; cues.push('很不爽、带小脾气，语气偏冷偏冲，透着傲娇的嫌弃感') }
+  else if (mood <= -0.4) { rate -= 0.03; pitch -= 0.03; cues.push('有点闷闷的，语气淡淡的、带着小情绪') }
+  else cues.push('心情平稳，语气温柔自然、亲近，像和熟人聊天，带一点俏皮')
 
-  if (modIds.has('exhausted') || energy < 20) { rate -= 0.12; pitch -= 0.06; volume -= 10; cues.push('很累没劲，声音软绵绵、语速慢') }
-  else if (modIds.has('sleepy_late') || energy < 40) { rate -= 0.1; pitch -= 0.04; volume -= 8; cues.push('困得打哈欠，语速慢、黏糊糊的') }
+  if (modIds.has('exhausted') || energy < 20) { rate -= 0.12; pitch -= 0.06; volume -= 10; tag = '[tired]'; cues.push('很累没劲，声音软绵绵、语速慢，气音多一点') }
+  else if (modIds.has('sleepy_late') || energy < 40) { rate -= 0.1; pitch -= 0.04; volume -= 8; tag = '[tired]'; cues.push('困得打哈欠，语速慢、黏糊糊的') }
   else if (modIds.has('drowsy') || modIds.has('nap')) { rate -= 0.05; volume -= 4; cues.push('有点犯困，懒洋洋的') }
-  else if (modIds.has('energized')) { rate += 0.03; pitch += 0.02; cues.push('精神头足、语速利落') }
+  else if (modIds.has('energized')) { rate += 0.03; pitch += 0.03; if (!tag) tag = '[excited]'; cues.push('精神头足、语速利落，活力满满') }
 
-  if (modIds.has('grumpy')) cues.push('有点起床气，小声嘟囔')
+  if (modIds.has('grumpy')) cues.push('有点起床气，小声嘟囔不情愿')
   if (special) cues.push(String(special))
 
-  if (affection >= 80) cues.push('很黏人，爱撒娇')
-  else if (affection >= 60) cues.push('自然亲近')
+  if (affection >= 80) cues.push('很黏人，撒娇黏糊糊的')
+  else if (affection >= 60) cues.push('语气自然亲近')
   else if (affection < 30) cues.push('语气客气疏离、话少一点')
 
   return {
@@ -231,5 +234,6 @@ export function voiceStyleForState({ mood = 0, energy = 50, affection = 50, modi
     pitch: Math.round(Math.min(1.5, Math.max(0.7, pitch)) * 100) / 100,
     volume: Math.max(20, Math.min(80, Math.round(volume))),
     instruction: cues.join('；'),
+    tag, // TTS 情绪控制标签（如 [excited]），只拼进合成文本，不进正文
   }
 }

@@ -179,7 +179,9 @@ async function queueVoiceReply(principalId, sourceType, result) {
     })
   } catch {}
   try {
-    const speech = await synthesizeSpeechResult(text, style || {})
+    // 情绪控制标签只拼进给 TTS 的文本，不会出现在正文里
+    const speechText = style?.tag ? `${style.tag}${text}` : text
+    const speech = await synthesizeSpeechResult(speechText, style || {})
     const ext = speech.mimeType === 'audio/mpeg' ? '.mp3' : '.wav'
     const dir = outboxDir(principalId)
     fs.mkdirSync(dir, { recursive: true })
@@ -193,7 +195,7 @@ async function queueVoiceReply(principalId, sourceType, result) {
       provider: speech.provider || '',
       model: speech.model || '',
       state: stateInfo,
-      style: style ? { rate: style.rate, pitch: style.pitch, volume: style.volume, instruction: style.instruction } : null,
+      style: style ? { rate: style.rate, pitch: style.pitch, volume: style.volume, tag: style.tag || '', instruction: style.instruction } : null,
     })
   } catch (err) {
     logWarn('voice.reply.fail', err.message, { principalId })
