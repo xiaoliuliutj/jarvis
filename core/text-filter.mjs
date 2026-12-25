@@ -40,40 +40,65 @@ export function sanitizeOutgoingText(text) {
   return { text: silent ? '' : stripSilentMarkers(raw), silent }
 }
 
-// voice 标记：圈出「适合念出来的口语部分」，只把这段合成为语音条；正文去掉标记、保留内容照常显示。
+// voice 标记：圈出「适合念出来的口语部分」，只把这段合成为语音条；正文去掉标记。
 // 模型偶尔会写成 [voice]、全角括号等变体，这里按「voice 控制标记」统一识别各种常见括号写法，
 // 开/闭标记允许省略斜杠、允许不同括号混用，避免标记漏进正文或语音段丢失。
 const VOICE_MARKER_RE = /<\s*\/?\s*voice\s*>|＜\s*\/?\s*voice\s*＞|\[\s*\/?\s*voice\s*\]|［\s*\/?\s*voice\s*］|【\s*\/?\s*voice\s*】|〔\s*\/?\s*voice\s*〕/gi
+// 代码块/行内代码里的 <voice> 是字面示例，不当作控制标记处理
+const CODE_SPAN_RE = /```[\s\S]*?```|`[^`\n]*`/g
+
+function findVoiceMarkers(raw) {
+  const codeRanges = []
+  CODE_SPAN_RE.lastIndex = 0
+  let cm
+  while ((cm = CODE_SPAN_RE.exec(raw))) codeRanges.push([cm.index, cm.index + cm[0].length])
+  const inCode = (i) => codeRanges.some(([a, b]) => i >= a && i < b)
+  const markers = []
+  VOICE_MARKER_RE.lastIndex = 0
+  let m
+  while ((m = VOICE_MARKER_RE.exec(raw))) {
+    if (!inCode(m.index)) {
+      markers.push({
+        start: m.index,
+        end: m.index + m[0].length,
+        isClose: m[0].includes('/'),
+      })
+    }
+  }
+  return markers
+}
 
 /**
  * 拆分语音段：text 为去掉 voice 标记后的正文，voiceText 为各语音段拼接（无语音段时为空）。
  * 只有开标记没有闭标记时，语音段收到文末；孤立的闭标记只从正文去掉、不产生语音段。
+ * hideVoice=true 时（语音回复已开启），语音段内容只进 voiceText，不再重复留在正文里。
  */
-export function splitVoiceText(text) {
+export function splitVoiceText(text, { hideVoice = false } = {}) {
   const raw = typeof text === 'string' ? text : ''
+  const markers = findVoiceMarkers(raw)
   const parts = []
   let visible = ''
   let cursor = 0
-  let segStart = -1
-  VOICE_MARKER_RE.lastIndex = 0
-  let m
-  while ((m = VOICE_MARKER_RE.exec(raw))) {
-    visible += raw.slice(cursor, m.index)
-    cursor = m.index + m[0].length
-    const isClose = m[0].includes('/')
-    if (segStart === -1) {
-      if (isClose) continue
-      segStart = cursor
+  let segContentStart = -1
+  for (const mk of markers) {
+    if (segContentStart === -1) {
+      visible += raw.slice(cursor, mk.start)
+      cursor = mk.end
+      if (!mk.isClose) segContentStart = mk.end
     } else {
-      const seg = raw.slice(segStart, m.index).trim()
+      const seg = raw.slice(segContentStart, mk.start).trim()
       if (seg) parts.push(seg)
-      segStart = -1
+      if (!hideVoice) visible += raw.slice(cursor, mk.start)
+      cursor = mk.end
+      segContentStart = -1
     }
   }
-  visible += raw.slice(cursor)
-  if (segStart !== -1) {
-    const seg = raw.slice(segStart).trim()
+  if (segContentStart === -1) {
+    visible += raw.slice(cursor)
+  } else {
+    const seg = raw.slice(segContentStart).trim()
     if (seg) parts.push(seg)
+    if (!hideVoice) visible += raw.slice(cursor)
   }
   return {
     text: visible.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(),

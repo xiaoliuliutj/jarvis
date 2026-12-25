@@ -35,6 +35,7 @@ import {
   setSessionContext,
   getSessionContext,
   markSessionContextCompacted,
+  readSettings,
 } from './app-store.mjs'
 import { readTranscriptUsage } from './usage-transcript.mjs'
 import { compactSessionContext } from './context-compactor.mjs'
@@ -511,13 +512,15 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       text = '刚才那条没处理成功，再说一遍喵～'
     }
 
-    // 语音回复：<voice>…</voice> 里是「要念出来的口语段」，拆分出来给语音合成用；
-    // 正文去掉标签、保留内容正常显示。
+    // 语音回复：<voice>…</voice> 里是「要念出来的口语段」，拆分出来给语音合成用。
+    // 语音回复开启时，口语段只进语音条、不再重复留在正文里；未开启时残留标记只去标记、内容保留在正文。
     let voiceText = ''
-    if (!result.isError && !silentTurn && !result.interrupted && text) {
-      const split = splitVoiceText(text)
+    if (!result.isError && !silentTurn && text) {
+      let voiceReplyOn = false
+      try { voiceReplyOn = !!readSettings(principalId)?.voiceReply } catch {}
+      const split = splitVoiceText(text, { hideVoice: voiceReplyOn && !result.interrupted })
       text = split.text
-      voiceText = split.voiceText
+      if (!result.interrupted) voiceText = split.voiceText
     }
 
     store.ensureSession(principalId, finalSessionId, {

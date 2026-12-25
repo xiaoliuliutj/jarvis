@@ -59,3 +59,16 @@ test('sanitizeOutgoingText 与语音标记互不影响', () => {
   const r = splitVoiceText('<voice>好的喵</voice>')
   assert.equal(r.voiceText, '好的喵')
 })
+
+test('hideVoice=true：语音段只进语音条，不重复留在正文里', () => {
+  const r = splitVoiceText('<voice>快来吃饭啦喵～</voice>\n\n（尾巴摇了摇）正文细节', { hideVoice: true })
+  assert.equal(r.voiceText, '快来吃饭啦喵～')
+  assert.equal(r.text, '（尾巴摇了摇）正文细节')
+  assert.ok(!r.text.includes('快来吃饭'))
+})
+
+test('代码块/行内代码里的 <voice> 字面示例不当作控制标记', () => {
+  const r = splitVoiceText('用 `<voice>口语</voice>` 标记即可', { hideVoice: true })
+  assert.equal(r.voiceText, '')
+  assert.equal(r.text, '用 `<voice>口语</voice>` 标记即可')
+})
