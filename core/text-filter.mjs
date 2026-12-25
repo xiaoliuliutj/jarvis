@@ -40,20 +40,41 @@ export function sanitizeOutgoingText(text) {
   return { text: silent ? '' : stripSilentMarkers(raw), silent }
 }
 
-// <voice>…</voice>：标记「适合念出来的口语部分」，只把这段合成为语音条；正文去掉标签、保留内容照常显示。
-const VOICE_TAG_RE = /<voice>([\s\S]*?)<\/voice>/gi
+// voice 标记：圈出「适合念出来的口语部分」，只把这段合成为语音条；正文去掉标记、保留内容照常显示。
+// 模型偶尔会写成 [voice]、全角括号等变体，这里按「voice 控制标记」统一识别各种常见括号写法，
+// 开/闭标记允许省略斜杠、允许不同括号混用，避免标记漏进正文或语音段丢失。
+const VOICE_MARKER_RE = /<\s*\/?\s*voice\s*>|＜\s*\/?\s*voice\s*＞|\[\s*\/?\s*voice\s*\]|［\s*\/?\s*voice\s*］|【\s*\/?\s*voice\s*】|〔\s*\/?\s*voice\s*〕/gi
 
 /**
- * 拆分语音段：text 为去掉 <voice> 标签后的正文，voiceText 为各语音段拼接（无语音段时为空）。
+ * 拆分语音段：text 为去掉 voice 标记后的正文，voiceText 为各语音段拼接（无语音段时为空）。
+ * 只有开标记没有闭标记时，语音段收到文末；孤立的闭标记只从正文去掉、不产生语音段。
  */
 export function splitVoiceText(text) {
   const raw = typeof text === 'string' ? text : ''
   const parts = []
-  const visible = raw.replace(VOICE_TAG_RE, (_, inner) => {
-    const t = String(inner || '').trim()
-    if (t) parts.push(t)
-    return inner
-  }).replace(/<\/?voice>/gi, '')
+  let visible = ''
+  let cursor = 0
+  let segStart = -1
+  VOICE_MARKER_RE.lastIndex = 0
+  let m
+  while ((m = VOICE_MARKER_RE.exec(raw))) {
+    visible += raw.slice(cursor, m.index)
+    cursor = m.index + m[0].length
+    const isClose = m[0].includes('/')
+    if (segStart === -1) {
+      if (isClose) continue
+      segStart = cursor
+    } else {
+      const seg = raw.slice(segStart, m.index).trim()
+      if (seg) parts.push(seg)
+      segStart = -1
+    }
+  }
+  visible += raw.slice(cursor)
+  if (segStart !== -1) {
+    const seg = raw.slice(segStart).trim()
+    if (seg) parts.push(seg)
+  }
   return {
     text: visible.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(),
     voiceText: parts.join('\n').trim(),

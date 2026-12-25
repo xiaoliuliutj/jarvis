@@ -493,7 +493,7 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
         text = ''
         silentTurn = true
       } else {
-        const partial = text ? sanitizeOutgoingText(text).text : ''
+        const partial = text ? splitVoiceText(sanitizeOutgoingText(text).text).text : ''
         text = partial ? `${partial}\n\n（已打断）` : '（已打断）'
       }
     } else if (!result.isError) {
