@@ -40,6 +40,7 @@ import { sanitizeOutgoingText } from '../core/text-filter.mjs'
 import { readOwnerToken, verifyOwnerToken } from '../core/owner-token.mjs'
 import { createApproval, waitForDecision } from '../core/admin-approvals.mjs'
 import { ensureFileDirs, prepareInbound, listOutboxFiles, takeOutboxBatch, markOutboxSent, isImageFile } from '../core/files.mjs'
+import { synthesizeSpeechResult } from '../core/voice.mjs'
 import { logInfo, logWarn, logError } from '../core/logger.mjs'
 
 const config = loadBridgeConfig()
@@ -140,6 +141,37 @@ async function sendReply(principalId, sourceType, accountId, externalUserId, res
     await sendText(principalId, sourceType, accountId, externalUserId, result.text, replyTo)
   } catch (err) {
     logError('reply.fail', err.message, { principalId, sourceType })
+  }
+}
+
+/**
+ * 语音回复：App 设置里开启「语音回复」后，把本轮文字回复再合成一条语音写入
+ * 发件箱，随后 deliverOutbox 会把它作为音频消息发出。合成失败不影响文字回复。
+ */
+async function queueVoiceReply(principalId, sourceType, result) {
+  if (sourceType !== 'app') return
+  const text = String(result?.text || '').trim()
+  if (!text || result?.isError) return
+  let enabled = false
+  try { enabled = !!readAppSettings(principalId)?.voiceReply } catch {}
+  if (!enabled) return
+  try {
+    const speech = await synthesizeSpeechResult(text)
+    const ext = speech.mimeType === 'audio/mpeg' ? '.mp3' : '.wav'
+    const dir = outboxDir(principalId)
+    fs.mkdirSync(dir, { recursive: true })
+    const d = new Date()
+    const pad = n => String(n).padStart(2, '0')
+    const fileName = `语音回复_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${ext}`
+    fs.writeFileSync(path.join(dir, fileName), speech.buffer)
+    logInfo('voice.reply.gen', fileName, {
+      principalId,
+      bytes: speech.buffer.length,
+      provider: speech.provider || '',
+      model: speech.model || '',
+    })
+  } catch (err) {
+    logWarn('voice.reply.fail', err.message, { principalId })
   }
 }
 
@@ -429,6 +461,9 @@ export function routeIncoming({
         text: result.text,
       })
     }
+
+    // 开启「语音回复」时，把文字回复合成为语音一并写入发件箱
+    await queueVoiceReply(principal.id, sourceType, result)
 
     // 回合结束后投递发件箱
     await deliverOutbox(principal.id, sourceType, accountId, externalUserId, replyTo)

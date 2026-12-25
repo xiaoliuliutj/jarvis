@@ -1410,12 +1410,13 @@ function buildServer() {
     const { principal } = appPrincipalFor(req)
     const body = req.body || {}
     const patch = {}
-    for (const key of ['displayName', 'testMode', 'notifications', 'appearance', 'assistantName']) {
+    for (const key of ['displayName', 'testMode', 'notifications', 'appearance', 'assistantName', 'voiceReply']) {
       if (body[key] !== undefined) patch[key] = body[key]
     }
     if (patch.assistantName !== undefined) {
       patch.assistantName = String(patch.assistantName || '').trim().slice(0, 20)
     }
+    if (patch.voiceReply !== undefined) patch.voiceReply = !!patch.voiceReply
     const settings = appStore.updateSettings(principal.id, patch)
     res.json({ ok: true, settings })
   })

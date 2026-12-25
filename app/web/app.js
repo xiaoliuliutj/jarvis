@@ -279,6 +279,7 @@
     openExactAlarmBtn: $('openExactAlarmBtn'),
     openListenerSettingsBtn: $('openListenerSettingsBtn'),
     openAppSettingsBtn: $('openAppSettingsBtn'),
+    voiceReplyToggle: $('voiceReplyToggle'),
     testModeToggle: $('testModeToggle'),
     updateSection: $('updateSection'),
     updateStatus: $('updateStatus'),
@@ -6326,6 +6327,7 @@
       state.models = Array.isArray(data.models) ? data.models : []
       renderModels()
       el.testModeToggle.checked = data.settings?.testMode !== false
+      if (el.voiceReplyToggle) el.voiceReplyToggle.checked = !!data.settings?.voiceReply
       await loadDevices()
     } catch (err) {
       el.modelList.textContent = ''
@@ -6749,6 +6751,20 @@
       toast(`保存失败：${err.message}`)
     }
   })
+
+  if (el.voiceReplyToggle) {
+    el.voiceReplyToggle.addEventListener('change', async () => {
+      const enabled = !!el.voiceReplyToggle.checked
+      try {
+        await api('/api/v1/settings', { method: 'PUT', body: { voiceReply: enabled } })
+        if (state.settings) state.settings.voiceReply = enabled
+        toast(enabled ? '语音回复已开启' : '语音回复已关闭')
+      } catch (err) {
+        el.voiceReplyToggle.checked = !enabled
+        toast(`保存失败：${err.message}`)
+      }
+    })
+  }
 
   // ── boot ────────────────────────────────────────────────────────────────
 
