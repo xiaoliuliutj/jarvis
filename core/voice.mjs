@@ -189,3 +189,41 @@ export async function synthesizeSpeech(text, opts = {}) {
   const r = await synthesizeSpeechResult(text, opts)
   return r.buffer
 }
+
+/**
+ * 按当前状态生成 TTS 风格参数：基础猫娘音色不变，只调语速 / 音调 / 音量 + 自然语言风格指令。
+ * 输入来自 core/state.mjs：readState() 的 mood/energy/affection + evaluateState() 的 modifiers/special。
+ */
+export function voiceStyleForState({ mood = 0, energy = 50, affection = 50, modifiers = [], special = '' } = {}) {
+  const modIds = new Set((modifiers || []).map(m => (typeof m === 'string' ? m : m?.id)).filter(Boolean))
+  let rate = 1.0
+  let pitch = 1.04 // 基础猫娘音：音调略微偏高
+  let volume = 55
+  const cues = []
+
+  if (mood >= 1.75) { rate += 0.08; pitch += 0.08; cues.push('超级开心、元气满满又爱撒娇的猫娘语气，轻快带笑意') }
+  else if (mood >= 1.1) { rate += 0.05; pitch += 0.05; cues.push('心情愉快、轻快自然的猫娘语气') }
+  else if (mood >= 0.4) { rate += 0.02; pitch += 0.02; cues.push('愉快放松的猫娘语气') }
+  else if (mood <= -1.1) { rate -= 0.06; pitch -= 0.06; volume -= 6; cues.push('不爽、带点小脾气的猫娘语气，语气冷一点') }
+  else if (mood <= -0.4) { rate -= 0.03; pitch -= 0.03; cues.push('有点闷闷的猫娘语气') }
+  else cues.push('温柔自然的猫娘语气，像和朋友聊天')
+
+  if (modIds.has('exhausted') || energy < 20) { rate -= 0.12; pitch -= 0.06; volume -= 10; cues.push('很累没劲，声音软绵绵、语速慢') }
+  else if (modIds.has('sleepy_late') || energy < 40) { rate -= 0.1; pitch -= 0.04; volume -= 8; cues.push('困得打哈欠，语速慢、黏糊糊的') }
+  else if (modIds.has('drowsy') || modIds.has('nap')) { rate -= 0.05; volume -= 4; cues.push('有点犯困，懒洋洋的') }
+  else if (modIds.has('energized')) { rate += 0.03; pitch += 0.02; cues.push('精神头足、语速利落') }
+
+  if (modIds.has('grumpy')) cues.push('有点起床气，小声嘟囔')
+  if (special) cues.push(String(special))
+
+  if (affection >= 80) cues.push('很黏人，爱撒娇')
+  else if (affection >= 60) cues.push('自然亲近')
+  else if (affection < 30) cues.push('语气客气疏离、话少一点')
+
+  return {
+    rate: Math.round(Math.min(1.5, Math.max(0.7, rate)) * 100) / 100,
+    pitch: Math.round(Math.min(1.5, Math.max(0.7, pitch)) * 100) / 100,
+    volume: Math.max(20, Math.min(80, Math.round(volume))),
+    instruction: cues.join('；'),
+  }
+}

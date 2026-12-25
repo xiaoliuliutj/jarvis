@@ -40,7 +40,8 @@ import { sanitizeOutgoingText } from '../core/text-filter.mjs'
 import { readOwnerToken, verifyOwnerToken } from '../core/owner-token.mjs'
 import { createApproval, waitForDecision } from '../core/admin-approvals.mjs'
 import { ensureFileDirs, prepareInbound, listOutboxFiles, takeOutboxBatch, markOutboxSent, isImageFile } from '../core/files.mjs'
-import { synthesizeSpeechResult } from '../core/voice.mjs'
+import { synthesizeSpeechResult, voiceStyleForState } from '../core/voice.mjs'
+import { readState, evaluateState } from '../core/state.mjs'
 import { logInfo, logWarn, logError } from '../core/logger.mjs'
 
 const config = loadBridgeConfig()
@@ -156,8 +157,29 @@ async function queueVoiceReply(principalId, sourceType, result) {
   let enabled = false
   try { enabled = !!readAppSettings(principalId)?.voiceReply } catch {}
   if (!enabled) return
+  // 先取当前状态，再按状态生成语音风格（基础猫娘音色不变，调语速/音调/音量 + 风格指令）
+  let style = null
+  let stateInfo = null
   try {
-    const speech = await synthesizeSpeechResult(text)
+    const st = readState(principalId)
+    const view = evaluateState(st, new Date())
+    stateInfo = {
+      mood: Number(st.mood) || 0,
+      energy: Math.round(Number(st.energy) || 0),
+      affection: Math.round(Number(st.affection) || 0),
+      state: view.stateLabel || '',
+      special: view.special || '',
+    }
+    style = voiceStyleForState({
+      mood: st.mood,
+      energy: st.energy,
+      affection: st.affection,
+      modifiers: view.modifiers,
+      special: view.special,
+    })
+  } catch {}
+  try {
+    const speech = await synthesizeSpeechResult(text, style || {})
     const ext = speech.mimeType === 'audio/mpeg' ? '.mp3' : '.wav'
     const dir = outboxDir(principalId)
     fs.mkdirSync(dir, { recursive: true })
@@ -170,6 +192,8 @@ async function queueVoiceReply(principalId, sourceType, result) {
       bytes: speech.buffer.length,
       provider: speech.provider || '',
       model: speech.model || '',
+      state: stateInfo,
+      style: style ? { rate: style.rate, pitch: style.pitch, volume: style.volume, instruction: style.instruction } : null,
     })
   } catch (err) {
     logWarn('voice.reply.fail', err.message, { principalId })
