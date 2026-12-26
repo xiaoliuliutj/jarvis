@@ -24,6 +24,7 @@ import { resolvePrincipal, getPrincipal, listPrincipals, getPrimaryAccount } fro
 import { ensureUser, getCurrentSession, readPersona, lastUserMessageAt } from '../core/user-store.mjs'
 import { generateInterimNotice } from '../core/interim-notice.mjs'
 import { runTurn } from '../core/conversation.mjs'
+import { killAllWarmSessions, disposeAllWarmSessions } from '../agents/agent.mjs'
 import { Scheduler } from '../core/scheduler.mjs'
 import { startCronManager } from '../core/cron.mjs'
 import { syncAllScheduleReminders, buildScheduleReminderPrompt, markScheduleReminderSent, findSchedule, prepareScheduleConfirm, finalizeScheduleConfirm, formatScheduleConfirmTemplate, SCHEDULE_TASK_KIND, SCHEDULE_CONFIRM_KIND } from '../core/schedule.mjs'
@@ -926,6 +927,8 @@ function restartBridgeProcess(delayMs = 500) {
     child.unref()
     fs.closeSync(outFd)
     fs.closeSync(errFd)
+    // 先杀掉常驻 Agent 会话的 CLI 进程树（含 MCP 工具子进程），别让它们变成孤儿
+    try { killAllWarmSessions('bridge-restart') } catch {}
     process.exit(0)
   }, delayMs)
 }
@@ -1054,13 +1057,14 @@ server.on('error', (err) => {
 
 // ── 退出 ──────────────────────────────────────────────────────────────────────
 
-function shutdown() {
+async function shutdown() {
   console.log('[bridge] shutting down...')
   cron.stop()
   clearInterval(moodDriftTimer)
   for (const adapter of Object.values(adapters)) adapter.stop?.()
   server.close()
   wss.close()
+  try { await disposeAllWarmSessions('shutdown') } catch {}
   process.exit(0)
 }
 

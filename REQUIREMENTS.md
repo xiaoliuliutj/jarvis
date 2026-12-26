@@ -1,6 +1,6 @@
 # Jarvis 实现基线
 
-> 更新时间：2026-12-22
+> 更新时间：2026-12-27
 > 本文描述当前实际实现；功能导览见 [README.md](README.md)，历史版本与旧方案归档在 [docs/legacy/](docs/legacy/README.md)。
 > 开发方向见 [docs/development-directions.md](docs/development-directions.md)。
 
@@ -12,7 +12,7 @@
 - **Bridge Server**（`bridge/server.mjs`，HTTP `127.0.0.1:7779` / WS `127.0.0.1:7780`）：外部 adapter（app、微信）、每用户 Scheduler、用户 cron、日程提醒与完成确认、设备事件（device_event）处理、管理员审批、文件与提醒投递。
 - **App adapter**（`bridge/adapters/app.mjs`，默认 `0.0.0.0:17779`）：托管移动端页面（`app/web`），提供账号、会话、同步、用量、工具、日程、定时任务、账本、审批等 `/api/v1/*` 接口与 WebSocket。
 - **统一对话入口**：所有入口走 `core/conversation.mjs` 的 `runTurn`，按 principal 隔离；同一 principal 串行，Bridge 用户池并发 2（`core/scheduler.mjs`）。
-- **Agent 层**：`agents/agent.mjs` 封装 Claude Agent SDK，系统工具在 `agents/tools/<tool>/`，以 MCP stdio 方式挂载。
+- **Agent 层**：`agents/agent.mjs` 封装 Claude Agent SDK，系统工具在 `agents/tools/<tool>/`，以 MCP stdio 方式挂载。CLI 会话常驻（`agents/agent-session.mjs`，SDK streaming input）：每工作区保活一个已初始化的 CLI + MCP 工具进程，回合之间复用，不再每条消息重付 6~8 秒启动；空闲超过 `JARVIS_AGENT_IDLE_MS`（默认 5 分钟）、配置变化（人设/记忆快照/模型/工具）、压缩换挡、用户打断或进程退出时销毁并杀掉整棵进程树。Bash 的 `run_in_background` 在权限层统一改回前台执行，避免后台任务通知跨回合打断。
 - **查询链路**：会话读取与用量汇总走 `core/query-worker.mjs`（worker_threads），带读缓存、会话尾部快照（`*.ui-snapshot.json`）和日 rollup；worker 不可用或超时时回退主线程（`core/query-client.mjs`）。
 - **存储**：不建数据库，全部 JSON / JSONL；每用户数据在 `userdata/<principalId>/`，互不读取。
 

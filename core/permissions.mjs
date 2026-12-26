@@ -60,6 +60,14 @@ export function buildCanUseTool({ principal, workspace }) {
   const isMaintainer = principal.role === 'maintainer'
 
   return async (toolName, input = {}) => {
+    // Bash 的 run_in_background 在 Jarvis 里没法跨回合用：后台任务留下的
+    // task-notification 会在下一轮注入成独立消息，打断本轮的权限流（表现为
+    // 「Tool permission request failed: Stream closed」+ 空回复重试）。
+    // 这里统一改回前台执行，仍受模型自己传的 timeout 约束。
+    if (toolName === 'Bash' && input?.run_in_background) {
+      return { behavior: 'allow', updatedInput: { ...input, run_in_background: false } }
+    }
+
     // 非文件工具（Bash、MCP 工具等）不在这里做路径判断
     if (!FILE_TOOLS.has(toolName)) return allow()
 

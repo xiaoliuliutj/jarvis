@@ -238,6 +238,7 @@ async function initCore() {
     appStore: await imp('core/app-store.mjs'),
     files: await imp('core/files.mjs'),
     state: await imp('core/state.mjs'),
+    agent: await imp('agents/agent.mjs'),
   }
 }
 
@@ -636,4 +637,6 @@ app.on('will-quit', () => {
   mainCron?.stop()
   if (bridgeReconnectTimer) clearTimeout(bridgeReconnectTimer)
   bridgeWs?.close()
+  // 杀掉主会话常驻 Agent 会话的 CLI 进程树（含 MCP 工具子进程）
+  try { core?.agent?.killAllWarmSessions?.('electron-quit') } catch {}
 })
