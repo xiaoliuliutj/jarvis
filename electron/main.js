@@ -7,14 +7,28 @@
  * 所有 Agent 逻辑都通过 core/* 模块；这里只做窗口、IPC、Bridge WS。
  */
 
-const { app, BrowserWindow, ipcMain } = require('electron')
+const { app, BrowserWindow, ipcMain, protocol, shell } = require('electron')
 const path = require('path')
 const http = require('http')
 const fs = require('fs')
 const { pathToFileURL } = require('url')
+const { inferMime, mediaKindOf } = require('./media-utils')
 
 const APP_DIR = path.resolve(__dirname, '..')
 const PC_MAIN_ID = 'pc-main'
+
+// 媒体文件自定义协议：渲染进程用 jarvis-media://media/<mediaId> 访问
+// app-store 里保存的附件（用户发的图片/文件 + Jarvis 生成的文件）。
+const MEDIA_SCHEME = 'jarvis-media'
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: MEDIA_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+  },
+])
+
+const MAX_ATTACHMENTS_PER_MESSAGE = 3
+const MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024
 
 let core = null
 let mainCron = null
@@ -145,6 +159,68 @@ async function withMainTurn(fn) {
   }
 }
 
+// ── 发件箱投递 ────────────────────────────────────────────────────────────────
+// image_gen / abstract_image / screenshot / file_builder / ledger 等工具会把生成的
+// 图片和文件放进 userdata/pc-main/files/outbox。App 端由 bridge 的 deliverOutbox 发送，
+// PC 主会话在 Electron 里跑，没有 adapter —— 这里在回合结束后把它们转成会话里的
+// file 消息（媒体存 app-store），UI 按图片/文件消息渲染。
+
+function deliverMainOutbox(sessionId) {
+  if (!sessionId) return []
+  let files = []
+  try {
+    files = core.files.listOutboxFiles(PC_MAIN_ID)
+  } catch (err) {
+    console.error('[outbox] 读取失败:', err?.message || err)
+    return []
+  }
+  if (!files.length) return []
+  const delivered = []
+  for (const file of files) {
+    try {
+      const buffer = fs.readFileSync(file.path)
+      if (!buffer.length) {
+        core.files.markOutboxSent(PC_MAIN_ID, file.path)
+        continue
+      }
+      const mime = inferMime(file.name)
+      const kind = mediaKindOf(mime, file.name)
+      const saved = core.appStore.saveMedia(PC_MAIN_ID, { fileName: file.name, mime, buffer })
+      const record = {
+        type: 'file',
+        mediaId: saved.id,
+        fileName: saved.fileName,
+        kind,
+        mime: saved.mime,
+        size: buffer.length,
+        timestamp: new Date().toISOString(),
+      }
+      core.store.appendMessage(PC_MAIN_ID, sessionId, record)
+      core.files.markOutboxSent(PC_MAIN_ID, file.path)
+      delivered.push(record)
+    } catch (err) {
+      console.error('[outbox] 文件投递失败:', file.name, err?.message || err)
+    }
+  }
+  if (delivered.length) {
+    try { core.store.touchSession(PC_MAIN_ID, sessionId) } catch {}
+  }
+  return delivered
+}
+
+/** 主会话回合统一入口：跑完 runTurn 后把发件箱文件投递成会话里的 file 消息（聊天与 cron 共用） */
+function runMainTurn(args) {
+  return withMainTurn(async () => {
+    const result = await core.conversation.runTurn({ principalId: PC_MAIN_ID, ...args })
+    try {
+      deliverMainOutbox(result?.sessionId)
+    } catch (err) {
+      console.error('[outbox] 投递失败:', err?.message || err)
+    }
+    return result
+  })
+}
+
 // ── core 模块加载 ─────────────────────────────────────────────────────────────
 // core 是 ESM；Electron 主进程是 CJS，用动态 import 加载。
 
@@ -159,7 +235,36 @@ async function initCore() {
     cron: await imp('core/cron.mjs'),
     cronInfo: await imp('core/cron-info.mjs'),
     schedule: await imp('core/schedule.mjs'),
+    appStore: await imp('core/app-store.mjs'),
+    files: await imp('core/files.mjs'),
+    state: await imp('core/state.mjs'),
+    agent: await imp('agents/agent.mjs'),
   }
+}
+
+/** 注册媒体协议：jarvis-media://media/<mediaId> → pc-main 在 app-store 里保存的媒体文件 */
+function registerMediaProtocol() {
+  protocol.handle(MEDIA_SCHEME, (request) => {
+    try {
+      const url = new URL(request.url)
+      const id = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+      const item = id ? core?.appStore?.getMedia(PC_MAIN_ID, id) : null
+      if (!item || !fs.existsSync(item.filePath)) {
+        return new Response('media not found', { status: 404 })
+      }
+      const data = fs.readFileSync(item.filePath)
+      return new Response(data, {
+        status: 200,
+        headers: {
+          'content-type': item.mime || inferMime(item.fileName),
+          'cache-control': 'no-store',
+        },
+      })
+    } catch (err) {
+      console.error('[media] 读取失败:', err?.message || err)
+      return new Response('media error', { status: 500 })
+    }
+  })
 }
 
 // ── 窗口 ──────────────────────────────────────────────────────────────────────
@@ -182,6 +287,18 @@ function createWindow() {
   })
 
   loadRenderer()
+
+  // 语音输入需要麦克风权限：只给本窗口的 media 放行
+  try {
+    const ses = win.webContents.session
+    const allowMedia = (wc, permission) => permission === 'media' && wc === win?.webContents
+    ses.setPermissionCheckHandler((wc, permission) => allowMedia(wc, permission))
+    ses.setPermissionRequestHandler((wc, permission, callback) => {
+      callback(allowMedia(wc, permission))
+    })
+  } catch (err) {
+    console.warn('[main] 麦克风权限处理器设置失败:', err?.message || err)
+  }
 }
 
 function viteIsRunning() {
@@ -250,27 +367,25 @@ function startMainCron() {
         if (prep.action !== 'ask') {
           return Promise.resolve({ text: '', isError: false, sessionId: null, scheduleConfirm: prep.action })
         }
-        return withMainTurn(() => core.conversation.runTurn({
-          principalId: principal.id,
+        return runMainTurn({
           prompt: prep.prompt,
           source: 'cron',
           taskLabel: '日程完成确认',
           cronTag: false,
           cronMeta: { taskId: task.id || '', summary: '日程完成确认', request: task.prompt || prep.prompt },
           emit: (event) => win?.webContents.send('cron-event', event),
-        })).then((res) => ({ ...res, scheduleConfirm: 'ask', scheduleId: task.scheduleId }))
+        }).then((res) => ({ ...res, scheduleConfirm: 'ask', scheduleId: task.scheduleId }))
           .catch((err) => ({ text: '', isError: true, error: err?.message || String(err), scheduleConfirm: 'ask', scheduleId: task.scheduleId }))
       }
       const summary = core.cronInfo.cronSummaryOf(task)
-      return withMainTurn(() => core.conversation.runTurn({
-        principalId: principal.id,
+      return runMainTurn({
         prompt: task.prompt,
         source: 'cron',
         taskLabel: task.id || '定时任务',
         cronTag: !task.schedule?.idleHours,
         cronMeta: { taskId: task.id || '', summary, request: task.prompt },
         emit: (event) => win?.webContents.send('cron-event', event),
-      }))
+      })
     },
     deliver: async (principal, task, result) => {
       if (task.kind === core.schedule.SCHEDULE_TASK_KIND) {
@@ -324,6 +439,7 @@ app.whenReady().then(async () => {
   }
 
   await initCore()
+  registerMediaProtocol()
   createWindow()
   startMainCron()
   connectBridgeWS()
@@ -338,20 +454,76 @@ ipcMain.on('close-window', () => win?.close())
 
 // ── 主会话 IPC ────────────────────────────────────────────────────────────────
 
-ipcMain.handle('send-message', async (event, { prompt, sessionId }) => {
-  return withMainTurn(() => core.conversation.runTurn({
-    principalId: PC_MAIN_ID,
-    prompt,
+/**
+ * 把渲染进程传来的附件整理成：
+ *   - inbound: [{kind, fileName, mime, buffer}] → core/files.prepareInbound 落盘、解析预览 / 语音转写
+ *   - media:   [{id, fileName, kind, mime, size}] → 写进消息记录，供 UI 渲染媒体
+ */
+function prepareIncomingAttachments(attachments) {
+  const list = Array.isArray(attachments) ? attachments : []
+  const inbound = []
+  const media = []
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue
+    if (inbound.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+      return { error: `一条消息最多 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件` }
+    }
+    let buffer = null
+    try {
+      if (Buffer.isBuffer(raw.data)) buffer = raw.data
+      else if (raw.data instanceof ArrayBuffer) buffer = Buffer.from(new Uint8Array(raw.data))
+      else if (ArrayBuffer.isView(raw.data)) buffer = Buffer.from(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength)
+    } catch {}
+    if (!buffer || !buffer.length) continue
+    const fileName = core.files.sanitizeFileName(raw.fileName || 'file')
+    if (buffer.length > MAX_ATTACHMENT_SIZE) {
+      return { error: `「${fileName}」超过 20MB，发不了喵` }
+    }
+    const mime = String(raw.mime || '').slice(0, 100) || inferMime(fileName)
+    const kind = mediaKindOf(mime, fileName)
+    inbound.push({ kind, fileName, mime, buffer })
+  }
+  for (const item of inbound) {
+    const saved = core.appStore.saveMedia(PC_MAIN_ID, {
+      fileName: item.fileName,
+      mime: item.mime,
+      buffer: item.buffer,
+    })
+    media.push({ id: saved.id, fileName: saved.fileName, kind: item.kind, mime: saved.mime, size: saved.size })
+  }
+  return { inbound, media }
+}
+
+ipcMain.handle('send-message', async (event, payload = {}) => {
+  const { prompt, sessionId, attachments } = payload || {}
+  const text = typeof prompt === 'string' ? prompt : ''
+  const prepared = prepareIncomingAttachments(attachments)
+  if (prepared.error) {
+    return { text: prepared.error, cost: 0, turns: 0, isError: true, sessionId: sessionId || null }
+  }
+  if (!text.trim() && !prepared.inbound.length) {
+    return { text: '消息是空的喵～', cost: 0, turns: 0, isError: true, sessionId: sessionId || null }
+  }
+  const attachmentBlock = prepared.inbound.length
+    ? await core.files.prepareInbound(PC_MAIN_ID, prepared.inbound)
+    : ''
+  const fullPrompt = [text, attachmentBlock].filter(Boolean).join('\n\n')
+  return runMainTurn({
+    prompt: fullPrompt,
     // PC 主会话也把用户原文传下去：自动记忆兜底只认它，避免把内部时间/心情/cron 行写进长期记忆。
-    displayText: prompt,
+    displayText: text,
+    userAttachments: prepared.media,
     sessionId: sessionId || null,
     emit: (ev) => {
       if (ev.type === 'text') event.sender.send('stream-text', ev)
       else if (ev.type === 'tool') event.sender.send('stream-tool', ev)
       else if (ev.type === 'memory') event.sender.send('memory-event', ev)
     },
-  }))
+  })
 })
+
+// 打断当前主会话回合（ChatArea 的「打断」按钮）：中止 agent 子进程，界面收到 interrupted 结果后重载历史
+ipcMain.handle('interrupt-turn', () => core.conversation.interruptTurn(PC_MAIN_ID))
 
 ipcMain.handle('get-main-session', () => core.store.getCurrentSession(PC_MAIN_ID))
 
@@ -362,6 +534,36 @@ ipcMain.handle('get-session-info', () => ({
 ipcMain.handle('read-session-messages', (_event, { sessionId }) =>
   core.store.readMessages(PC_MAIN_ID, sessionId)
 )
+
+// 打开消息里的文件（文件卡片点击）：用系统默认程序打开
+ipcMain.handle('open-media', async (_event, { mediaId } = {}) => {
+  const item = core.appStore.getMedia(PC_MAIN_ID, String(mediaId || ''))
+  if (!item || !fs.existsSync(item.filePath)) return { ok: false, error: '文件不存在或已清理' }
+  const error = await shell.openPath(item.filePath)
+  return error ? { ok: false, error } : { ok: true }
+})
+
+// 顶栏状态：上下文窗口用量 + Jarvis 当前心情（与 App 端 /api/v1/context、/api/v1/mood 对应）
+ipcMain.handle('get-session-status', (_event, { sessionId } = {}) => {
+  const current = core.store.getCurrentSession(PC_MAIN_ID)
+  const sid = sessionId || current?.sessionId || ''
+  let context = null
+  try { context = sid ? core.appStore.getSessionContext(PC_MAIN_ID, sid) : null } catch {}
+  let mood = null
+  try {
+    const def = core.state.readDefinition()
+    const st = core.state.readState(PC_MAIN_ID, def)
+    const view = core.state.evaluateState(st, new Date(), def)
+    mood = {
+      mood: Math.max(-2, Math.min(2, Number(st.mood) || 0)),
+      state: view.stateLabel || '',
+      special: view.special || '',
+      energy: Math.round(Number(st.energy) || 0),
+      affection: Math.round(Number(st.affection) || 0),
+    }
+  } catch {}
+  return { sessionId: sid, context, mood }
+})
 
 // 用户会话：PC UI 只读展示
 ipcMain.handle('get-user-sessions', () => {
@@ -435,4 +637,6 @@ app.on('will-quit', () => {
   mainCron?.stop()
   if (bridgeReconnectTimer) clearTimeout(bridgeReconnectTimer)
   bridgeWs?.close()
+  // 杀掉主会话常驻 Agent 会话的 CLI 进程树（含 MCP 工具子进程）
+  try { core?.agent?.killAllWarmSessions?.('electron-quit') } catch {}
 })

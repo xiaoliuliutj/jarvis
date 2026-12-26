@@ -2,6 +2,7 @@ import React from 'react'
 import { VStack, HStack, Box, Text } from '@chakra-ui/react'
 import ToolDetails from './ToolDetails'
 import MarkdownText from './MarkdownText'
+import MediaAttachment from './MediaAttachment'
 import { ui } from '../theme'
 
 /**
@@ -32,6 +33,24 @@ function groupMessages(messages) {
       }
       groups.push({ kind: 'assistant', text: msg.text || '', extras })
       extras = []
+      continue
+    }
+    if (msg.type === 'file') {
+      if (extras.length) {
+        groups.push({ kind: 'extras', extras })
+        extras = []
+      }
+      groups.push({
+        kind: 'fileMessage',
+        file: {
+          mediaId: msg.mediaId || msg.fileId || '',
+          fileName: msg.fileName || '文件',
+          kind: msg.kind || '',
+          mime: msg.mime || '',
+          size: msg.size || 0,
+        },
+        timestamp: msg.timestamp || '',
+      })
       continue
     }
     if (extras.length) {
@@ -74,19 +93,23 @@ const assistantBubble = {
   color: ui.canvas.text,
 }
 
-export default function MessageList({ messages = [], pending = null, userName = '', isUserSession = false }) {
+export default function MessageList({ messages = [], pending = null, userName = '', isUserSession = false, onPreview }) {
   const groups = groupMessages(messages)
 
   return (
     <VStack align="flex-start" w="100%" gap={2}>
       {groups.map((group, idx) => {
         if (group.kind === 'user') {
+          const attachments = Array.isArray(group.attachments) ? group.attachments : []
           return (
-            <VStack key={idx} align="flex-end" w="100%" gap={0.5}>
+            <VStack key={idx} align="flex-end" w="100%" gap={1}>
               {isUserSession && (
                 <Text fontSize="11px" color={ui.canvas.muted}>{userName || '用户'}</Text>
               )}
-              <Box {...userBubble}>{group.text}</Box>
+              {attachments.map((att, i) => (
+                <MediaAttachment key={att.id || att.localId || i} att={att} onPreview={onPreview} />
+              ))}
+              {group.text ? <Box {...userBubble}>{group.text}</Box> : null}
             </VStack>
           )
         }
@@ -108,6 +131,18 @@ export default function MessageList({ messages = [], pending = null, userName = 
 
         if (group.kind === 'extras') {
           return <ToolDetails key={idx} records={group.extras} />
+        }
+
+        if (group.kind === 'fileMessage') {
+          return (
+            <VStack key={idx} align="flex-start" w="100%" gap={0.5}>
+              <HStack gap="6px" align="center">
+                <Box w="5px" h="5px" borderRadius="full" bg={ui.accent.base} />
+                <Text fontSize="11px" fontWeight={500} color={ui.canvas.muted} letterSpacing="0.02em">Jarvis</Text>
+              </HStack>
+              <MediaAttachment att={group.file} onPreview={onPreview} />
+            </VStack>
+          )
         }
 
         if (group.kind === 'error') {

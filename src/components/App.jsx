@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { Box, VStack, HStack, Button, Text } from '@chakra-ui/react'
 import Sidebar from './Sidebar'
 import ChatArea from './ChatArea'
 import SettingsPanel from './SettingsPanel'
+import SessionStatus from './SessionStatus'
 import { ui, fonts } from '../theme'
 
 /** 标题栏按钮共用样式，保证 hover/focus 一致 */
@@ -44,6 +45,9 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [scheduleReminder, setScheduleReminder] = useState(null)
+  const [sessionStatus, setSessionStatus] = useState(null)
+  const currentRef = useRef(current)
+  currentRef.current = current
 
   useEffect(() => {
     init()
@@ -55,9 +59,26 @@ export default function App() {
       if (['incoming', 'result', 'error', 'released', 'cron_result'].includes(event.type)) {
         refreshUsers()
       }
-      if (event.type === 'result' || event.type === 'cron_result') refreshMain()
+      if (event.type === 'result' || event.type === 'cron_result') {
+        refreshMain()
+        refreshStatus()
+      }
     })
     return () => unsub?.()
+  }, [])
+
+  // 顶栏状态（上下文用量 + 心情）：切换会话、回合结束和定时刷新时更新
+  useEffect(() => {
+    refreshStatus()
+  }, [current.kind, current.sessionId])
+
+  useEffect(() => {
+    if (!busy) refreshStatus()
+  }, [busy])
+
+  useEffect(() => {
+    const timer = setInterval(() => { refreshStatus() }, 30_000)
+    return () => clearInterval(timer)
   }, [])
 
   // main 的日程提醒由 Electron 推送过来；30 秒后自动收起
@@ -97,6 +118,19 @@ export default function App() {
   async function refreshUsers() {
     const list = await window.jarvis.getUserSessions()
     setUsers(list || [])
+  }
+
+  async function refreshStatus() {
+    if (!window.jarvis?.getSessionStatus) return
+    const cur = currentRef.current
+    if (cur.kind !== 'main') {
+      setSessionStatus(null)
+      return
+    }
+    try {
+      const data = await window.jarvis.getSessionStatus(cur.sessionId || null)
+      setSessionStatus(data)
+    } catch {}
   }
 
   function selectMain(sessionId, name) {
@@ -150,6 +184,9 @@ export default function App() {
         <HStack gap={2} css={{ WebkitAppRegion: 'no-drag' }}>
           <Box fontSize="17px" color={ui.sidebar.accent}>✦</Box>
           <Box fontWeight={600} fontSize="15px" color={ui.sidebar.accent}>Jarvis</Box>
+        </HStack>
+        <HStack gap={2} align="center" css={{ WebkitAppRegion: 'no-drag' }}>
+          {current.kind === 'main' && <SessionStatus status={sessionStatus} />}
         </HStack>
         <HStack gap={1} css={{ WebkitAppRegion: 'no-drag' }}>
           <Button {...titleButton} onClick={() => setShowSettings(!showSettings)} title="设置">⚙</Button>

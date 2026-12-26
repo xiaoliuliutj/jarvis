@@ -17,11 +17,122 @@
  *     yield { type: 'result', text, cost, turns, isError, sessionId }
  */
 
-import { query } from '@anthropic-ai/claude-agent-sdk'
 import path from 'path'
-import fs from 'fs'
+import crypto from 'crypto'
+import { AgentSession } from './agent-session.mjs'
 
 export const AUTO_COMPACT_WINDOW = 1000000
+
+// 常驻会话保活时长：回合结束后这段时间内再发消息不再重新拉起 CLI 和 MCP 工具进程。
+// 0 表示不保活（等价旧行为）；可用 JARVIS_AGENT_IDLE_MS 覆盖。
+const WARM_SESSION_IDLE_MS = (() => {
+  const raw = process.env.JARVIS_AGENT_IDLE_MS
+  if (raw !== undefined && raw !== '') {
+    const value = Number(raw)
+    if (Number.isFinite(value) && value >= 0) return value
+  }
+  return 5 * 60 * 1000
+})()
+
+// 每个工作区（= 每个 principal）最多保活一个 CLI 会话
+const warmSessions = new Map() // cwd -> { session, configFp, mcpFp }
+
+function hashText(value) {
+  return crypto.createHash('sha1').update(String(value)).digest('hex')
+}
+
+/** 决定常驻会话能否复用的配置指纹（不含每回合变化的 prompt/displayText/contextHints）。 */
+function sessionFingerprint({ cwd, model, apiKey, baseUrl, authMode, agentEnv, systemPrompt, builtinTools, disallowedTools, mcpServers }) {
+  const configFp = hashText(JSON.stringify({
+    cwd: cwd || '',
+    model: model || '',
+    apiKey: apiKey || '',
+    baseUrl: baseUrl || '',
+    authMode: authMode || '',
+    agentEnv: agentEnv || {},
+    systemPrompt: systemPrompt || '',
+    builtinTools: builtinTools || null,
+    disallowedTools: disallowedTools || null,
+  }))
+  const mcpFp = hashText(JSON.stringify(mcpServers || {}))
+  return { configFp, mcpFp }
+}
+
+async function acquireWarmSession(options, fingerprint) {
+  const cwdKey = options.cwd || '__default__'
+  const resumeSessionId = options.resumeSessionId || null
+  const existing = warmSessions.get(cwdKey) || null
+  const canReuse = !!(
+    existing
+    && !existing.session.disposed
+    && !existing.session.busy
+    && existing.configFp === fingerprint.configFp
+    && existing.mcpFp === fingerprint.mcpFp
+    && resumeSessionId
+    && existing.session.activeSessionId === resumeSessionId
+  )
+  if (canReuse) return existing.session
+
+  if (existing) {
+    warmSessions.delete(cwdKey)
+    await existing.session.disposeAsync('config-changed')
+  }
+
+  const sdkOptions = {
+    cwd: options.cwd,
+    model: options.model,
+    permissionMode: 'default',
+    ...(Array.isArray(options.builtinTools) ? { tools: options.builtinTools } : {}),
+    ...(Array.isArray(options.disallowedTools) && options.disallowedTools.length
+      ? { disallowedTools: options.disallowedTools }
+      : {}),
+    env: options.env,
+    // 默认 SDK 会把首轮 system prompt 快照下来，后续 resume 即使传入新内容也不生效。
+    // Jarvis 的人设/长期记忆/当前时间需要每轮刷新，所以显式关闭快照。
+    ...(options.systemPrompt
+      ? { systemPrompt: { type: 'custom', prompt: options.systemPrompt, snapshot: false } }
+      : {}),
+    mcpServers: options.mcpServers || {},
+    canUseTool: options.canUseTool,
+  }
+
+  const entry = { session: null, configFp: fingerprint.configFp, mcpFp: fingerprint.mcpFp }
+  const session = new AgentSession({
+    sdkOptions,
+    resumeSessionId,
+    reloadMcpServers: options.reloadMcpServers || null,
+    signalFile: SIGNAL_FILE,
+    idleMs: WARM_SESSION_IDLE_MS,
+    onDispose: () => {
+      if (warmSessions.get(cwdKey) === entry) warmSessions.delete(cwdKey)
+    },
+    onMcpReloaded: (servers) => {
+      entry.mcpFp = hashText(JSON.stringify(servers || {}))
+    },
+  })
+  entry.session = session
+  warmSessions.set(cwdKey, entry)
+  return session
+}
+
+/** 进程退出前收尾：杀掉所有常驻会话的 CLI 进程树（同步触发 taskkill/pkill）。 */
+export function killAllWarmSessions(reason = 'shutdown') {
+  const entries = [...warmSessions.values()]
+  warmSessions.clear()
+  for (const entry of entries) {
+    try { entry.session.dispose(reason) } catch {}
+  }
+  return entries
+}
+
+/** 等待所有常驻会话的读循环退出（bridge 优雅关闭时用，带超时）。 */
+export async function disposeAllWarmSessions(reason = 'shutdown') {
+  const entries = killAllWarmSessions(reason)
+  await Promise.all(entries.map((entry) => Promise.race([
+    entry.session.closedPromise,
+    new Promise((resolve) => { const timer = setTimeout(resolve, 3000); timer.unref?.() }),
+  ]).catch(() => {})))
+}
 
 export const name = 'Claude Code'
 export const description = '基于 Claude Agent SDK，内置完整 Claude Code 工具集（Read/Bash/Edit/Grep/Glob…）'
@@ -146,6 +257,7 @@ export function buildInjectedEnv({
  * @param {Function} options.reloadMcpServers  工具热加载回调
  * @param {string|null} options.displayText    用户实际发送的文本（不含内部前缀），用于自动记忆兜底
  * @param {string} options.source              回合来源：chat / app / cron 等
+ * @param {AbortController|null} options.abortController 外部打断：中止后 SDK 子进程被终止，本函数产出 interrupted 结果
  */
 export async function* run(prompt, options = {}) {
   const {
@@ -166,7 +278,14 @@ export async function* run(prompt, options = {}) {
     contextHints = {},
     displayText = null,
     source = 'chat',
+    abortController = null,
   } = options
+
+  // 还没开跑就被打断（例如排队期间用户按了「打断」）：直接给出 interrupted 结果，不启动 SDK。
+  if (abortController?.signal?.aborted) {
+    yield { type: 'result', text: '', cost: 0, turns: 0, isError: false, interrupted: true, sessionId: resumeSessionId || null }
+    return
+  }
 
   if (!apiKey) {
     yield { type: 'result', text: '未配置 API Key（config/agent.json 或 config/credentials.json）', cost: 0, turns: 0, isError: true, sessionId: null }
@@ -186,51 +305,38 @@ export async function* run(prompt, options = {}) {
     patchedPATH,
   })
 
-  const queryOptions = {
-    cwd,
-    model,
-    permissionMode: 'default',
-    ...(resumeSessionId ? { resume: resumeSessionId } : {}),
-    ...(Array.isArray(builtinTools) ? { tools: builtinTools } : {}),
-    ...(Array.isArray(disallowedTools) && disallowedTools.length
-      ? { disallowedTools }
-      : {}),
-    env: injectedEnv,
-    // 默认 SDK 会把首轮 system prompt 快照下来，后续 resume 即使传入新内容也不生效。
-    // Jarvis 的人设/长期记忆/当前时间需要每轮刷新，所以显式关闭快照。
-    ...(systemPrompt
-      ? { systemPrompt: { type: 'custom', prompt: systemPrompt, snapshot: false } }
-      : {}),
-    mcpServers,
-    canUseTool,
-  }
+  const isAborted = () => !!abortController?.signal?.aborted
 
   let collectedText = ''
   const fileOpsThisTurn = []
   const seenAssistantUsage = new Set()
   let lastAssistantUsage = null
-  let signalWatcher = null
   let activeSessionId = resumeSessionId || null
+  let session = null
 
   try {
-    const q = query({ prompt, options: queryOptions })
+    // 常驻会话：同一条配置/同一个 Agent 会话的下一条消息直接复用已拉起的 CLI + MCP 进程，
+    // 不再每轮重付 6~8 秒启动开销；配置变化（人设/记忆快照/模型/工具）或压缩换挡时自动换新进程。
+    session = await acquireWarmSession({
+      cwd,
+      model,
+      apiKey,
+      baseUrl,
+      authMode,
+      agentEnv,
+      systemPrompt,
+      mcpServers,
+      builtinTools,
+      disallowedTools,
+      canUseTool,
+      reloadMcpServers,
+      resumeSessionId: resumeSessionId || null,
+      env: injectedEnv,
+    }, sessionFingerprint({
+      cwd, model, apiKey, baseUrl, authMode, agentEnv, systemPrompt, builtinTools, disallowedTools, mcpServers,
+    }))
 
-    // 确保热加载信号文件存在（_meta 创建用户工具后会写它）
-    if (!fs.existsSync(SIGNAL_FILE)) fs.writeFileSync(SIGNAL_FILE, '', 'utf-8')
-
-    let lastSignal = ''
-    signalWatcher = fs.watch(SIGNAL_FILE, async () => {
-      try {
-        const sig = fs.readFileSync(SIGNAL_FILE, 'utf-8').trim()
-        if (sig === lastSignal) return
-        lastSignal = sig
-        if (reloadMcpServers) await q.setMcpServers(reloadMcpServers())
-      } catch (err) {
-        console.error('[agent] 工具热加载失败:', err.message)
-      }
-    })
-
-    for await (const msg of q) {
+    for await (const msg of session.runTurn(prompt, { abortController })) {
       if (msg.type === 'system' && msg.subtype === 'init' && msg.session_id) {
         activeSessionId = msg.session_id
         // 把新建会话的 sessionId 尽早告知调用方，便于进行中就落盘用户消息
@@ -282,6 +388,20 @@ export async function* run(prompt, options = {}) {
       }
 
       if (msg.type === 'result') {
+        // 被用户打断：SDK 可能抛错、也可能给一个 error result；统一收成 interrupted 结果，
+        // 不走记忆提取 / 上下文统计，只把已经产出的文字带回给上层。
+        if (isAborted()) {
+          yield {
+            type: 'result',
+            text: collectedText,
+            cost: msg.total_cost_usd ?? 0,
+            turns: msg.num_turns ?? 0,
+            isError: false,
+            interrupted: true,
+            sessionId: msg.session_id ?? activeSessionId,
+          }
+          return
+        }
         const text = msg.result || collectedText
 
         // [MEMORY:type:content] → 当前用户长期记忆
@@ -318,9 +438,7 @@ export async function* run(prompt, options = {}) {
 
         let contextUsage = null
         try {
-          if (typeof q.getContextUsage === 'function') {
-            contextUsage = await q.getContextUsage({ detail: 'summary' })
-          }
+          contextUsage = await session.getContextUsage()
         } catch (err) {
           // 上下文统计不可用时不影响正常回复
           console.warn('[agent] context usage failed:', err.message)
@@ -415,6 +533,10 @@ export async function* run(prompt, options = {}) {
       }
     }
 
+    if (isAborted()) {
+      yield { type: 'result', text: collectedText, cost: 0, turns: 0, isError: false, interrupted: true, sessionId: activeSessionId }
+      return
+    }
     yield {
       type: 'result',
       text: collectedText,
@@ -424,8 +546,11 @@ export async function* run(prompt, options = {}) {
       sessionId: activeSessionId,
     }
   } catch (err) {
-    yield { type: 'result', text: `Error: ${err.message}`, cost: 0, turns: 0, isError: true, sessionId: activeSessionId }
-  } finally {
-    signalWatcher?.close()
+    if (isAborted()) {
+      // 用户打断会终止 SDK 子进程，抛出的中止异常不是真正的错误
+      yield { type: 'result', text: collectedText, cost: 0, turns: 0, isError: false, interrupted: true, sessionId: activeSessionId }
+    } else {
+      yield { type: 'result', text: `Error: ${err.message}`, cost: 0, turns: 0, isError: true, sessionId: session?.activeSessionId || activeSessionId }
+    }
   }
 }

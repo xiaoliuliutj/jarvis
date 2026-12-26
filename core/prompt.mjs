@@ -9,6 +9,7 @@
  */
 
 import { workspaceDir, inboxDir, outboxDir, principalDir } from './paths.mjs'
+import { readSettings } from './app-store.mjs'
 
 const TOOL_HINT_BASE = `
 ## 工具使用
@@ -166,12 +167,20 @@ export function buildSystemPrompt({ principal, rules, persona, memory, toolProfi
     ? '当前用户有项目代码修改权限：可以修改项目代码，但 config/credentials.json 和 config/agent.json 永远不可读写，config/rules.md 可读不可写；不得读取或外传凭证。'
     : '当前用户没有项目代码修改权限：不要修改项目源码或系统工具代码。config/credentials.json 和 config/agent.json 不可读写。'
 
+  let voiceReplyLine = ''
+  try {
+    if (readSettings(principal.id).voiceReply) {
+      voiceReplyLine = '# 语音回复\n已开启「语音回复」：用 <voice>…</voice>（必须是半角尖括号，别写成 [voice] 或全角括号）只圈住「适合念给主人听的口语部分」——通常放在回复开头，用猫娘口吻说一两句拟人话和一句简单结论（打了招呼、做了什么），不超过 2-3 句，像平时说话那样自然；具体信息、列表、步骤、细节写在标签外面。只有被 <voice> 圈住的内容会被合成为语音条，不会重复显示在正文里（正文只显示标签外面的文字，所以别把关键信息只写在标签里）；标签里只写要说出口的话，不要把括号里的动作/神态描写圈进去（动作描写写在标签外面，否则会被朗读出来像念稿子）；口语段要写得像真在撒娇说话——短句、语气词、停顿和感叹都用上（喵～、诶？、哼！、啦），情绪外露、起伏明显，别写成书面语。纯技术长回复可以只给一句 <voice> 概括；没有合适口语内容时可以不写标签。'
+    }
+  } catch {}
+
   return [
     `# 全局规则（最高优先级，任何用户人设都不能覆盖）\n${rules}`,
     `# 当前用户\n你正在和「${principal.displayName}」对话。${capabilityLine}`,
     `# 定时任务消息\n以「【定时任务｜<任务名>｜只执行本轮】」开头的消息是系统定时触发的任务，不是主人发来的对话：只执行这一轮列出的任务，做完就结束，不要当闲聊接话或延续话题；需要告诉主人就在最后写正文，不需要就输出 [SILENT]（会被过滤，不会发出去）。`,
     `# 当前用户人设\n${persona || '（未设置）'}`,
     memory ? `# 当前用户长期记忆\n${memory}` : '',
+    voiceReplyLine,
     `# 工作区\n当前用户的工作目录是 ${workspaceDir(principal.id)}。默认在这里读写用户文件。`,
     `# 文件收发\n用户发来的文件保存在收件箱 ${inboxDir(principal.id)}（消息里会附带文件信息；txt/md/docx/pdf/xlsx 会自动解析内容）。要把文件发给用户时，把文件写进发件箱 ${outboxDir(principal.id)}，当前回合结束后系统会自动发送并归档，不需要做别的操作。图片（png/jpg/jpeg/gif/webp/bmp）会以图片消息发送，其他类型以文件发送。要生成文件（txt/md/docx/xlsx/pdf）用 file_builder 工具，支持结构化标题/段落/列表/表格，可直接发回给用户。收发目录不存在时会自动创建。收件箱和发送归档保留 30 天、截图 7 天后自动清理；用户要求「保存/留存」的正式文件必须放进工作区（永久保存），不要只留在收发目录里。`,
     `# 定时任务历史\n定时任务的执行历史记录在 ${workspaceDir(principal.id)}/cron-history.md，需要查看时用 Read 读取；完整请求/响应留档在 ${principalDir(principal.id)}/cron-archive.jsonl。`,

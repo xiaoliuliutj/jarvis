@@ -41,7 +41,7 @@ import { PERSONA_PRESETS } from '../../core/persona-presets.mjs'
 import * as appStore from '../../core/app-store.mjs'
 import * as authStore from '../../core/auth-store.mjs'
 import { listCatalog, getTool as getCatalogTool } from '../../core/tool-catalog.mjs'
-import { compactSessionNow } from '../../core/conversation.mjs'
+import { compactSessionNow, interruptTurn } from '../../core/conversation.mjs'
 import { resolveAnthropicCredentials } from '../../core/config.mjs'
 import { verifyOwnerToken } from '../../core/owner-token.mjs'
 import { queryOr } from '../../core/query-client.mjs'
@@ -1113,6 +1113,20 @@ function buildServer() {
     res.json(result)
   }))
 
+  /**
+   * 打断当前进行中的回合（App 状态条上的「打断」按钮）。
+   * 中止 agent 子进程后，本回合会以 interrupted 收尾并把「（已打断）」发回给用户。
+   */
+  app.post('/api/v1/session/interrupt', auth, asyncRoute(async (req, res) => {
+    const { principal } = appPrincipalFor(req)
+    const result = interruptTurn(principal.id)
+    logInfo('app.interrupt', result.ok ? 'ok' : 'none', { principalId: principal.id })
+    if (!result.ok) {
+      return res.status(409).json({ ok: false, error: result.error || '当前没有进行中的回合' })
+    }
+    res.json({ ok: true })
+  }))
+
   // ── 任务栏：日程 + 定时任务（查看 / 手动增删改）───────────────────────────
 
   function normalizeCronScheduleInput(input) {
@@ -1396,12 +1410,13 @@ function buildServer() {
     const { principal } = appPrincipalFor(req)
     const body = req.body || {}
     const patch = {}
-    for (const key of ['displayName', 'testMode', 'notifications', 'appearance', 'assistantName']) {
+    for (const key of ['displayName', 'testMode', 'notifications', 'appearance', 'assistantName', 'voiceReply']) {
       if (body[key] !== undefined) patch[key] = body[key]
     }
     if (patch.assistantName !== undefined) {
       patch.assistantName = String(patch.assistantName || '').trim().slice(0, 20)
     }
+    if (patch.voiceReply !== undefined) patch.voiceReply = !!patch.voiceReply
     const settings = appStore.updateSettings(principal.id, patch)
     res.json({ ok: true, settings })
   })

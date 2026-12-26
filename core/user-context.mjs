@@ -43,6 +43,48 @@ export const ACTIVITY_TEXT = {
 
 export const ACTIVITY_KEYS = Object.keys(ACTIVITY_TEXT)
 
+// 作息表默认值（可在 user-context.json 的 routine 里覆盖，或通过 user_context 工具改）。
+// mode: work=工作日上班作息；free=休假/空档（工作日不再默认上班，白天按空闲处理）。
+export const DEFAULT_ROUTINE = {
+  mode: 'work',
+  sleepStart: '23:30',
+  sleepEnd: '07:00',
+  workStart: '09:30',
+  workEnd: '19:00',
+  lunchStart: '12:00',
+  lunchEnd: '14:00',
+}
+
+const ROUTINE_TIME_KEYS = ['sleepStart', 'sleepEnd', 'workStart', 'workEnd', 'lunchStart', 'lunchEnd']
+
+function normalizeHm(value) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? '').trim())
+  if (!m) return null
+  const h = Number(m[1])
+  const min = Number(m[2])
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`
+}
+
+function hmToMinutes(hm, fallback) {
+  const s = normalizeHm(hm) || fallback
+  const [h, m] = String(s).split(':').map(Number)
+  return h * 60 + m
+}
+
+/** 把任意输入规整成完整作息配置：非法字段回退默认值。 */
+export function normalizeRoutine(input) {
+  const r = { ...DEFAULT_ROUTINE }
+  if (input && typeof input === 'object') {
+    if (input.mode === 'work' || input.mode === 'free') r.mode = input.mode
+    for (const k of ROUTINE_TIME_KEYS) {
+      const hm = normalizeHm(input[k])
+      if (hm) r[k] = hm
+    }
+  }
+  return r
+}
+
 // 日程标题命中这些词 → 正在做的事不便打扰（dnd）
 const BUSY_SCHEDULE_RE = /面试|笔试|考试|答辩|开会|会议|签约|体检|汇报|培训|约谈/
 
@@ -68,7 +110,7 @@ export function userContextFile(principalId) {
 }
 
 function emptyContext() {
-  return { updatedAt: null, location: null, activity: null, note: '' }
+  return { updatedAt: null, location: null, activity: null, note: '', routine: normalizeRoutine(null) }
 }
 
 export function readUserContext(principalId) {
@@ -80,6 +122,7 @@ export function readUserContext(principalId) {
       location: raw.location && typeof raw.location === 'object' ? raw.location : null,
       activity: raw.activity && typeof raw.activity === 'object' ? raw.activity : null,
       note: typeof raw.note === 'string' ? raw.note : '',
+      routine: normalizeRoutine(raw.routine),
     }
   } catch {
     return emptyContext()
@@ -118,6 +161,9 @@ export function updateUserContext(principalId, patch = {}, { now = new Date() } 
     ctx.activity = next
   }
   if (patch.note !== undefined) ctx.note = String(patch.note ?? '').slice(0, 500)
+  if (patch.routine && typeof patch.routine === 'object') {
+    ctx.routine = normalizeRoutine({ ...(ctx.routine || {}), ...patch.routine })
+  }
 
   ctx.updatedAt = iso
   writeUserContext(principalId, ctx)
@@ -221,16 +267,31 @@ export async function resolveAmapRegeo(principalId, lat, lon) {
   }
 }
 
-/** 按作息表推算此刻的默认活动（工作日/周末）。 */
-export function routineFor(now = new Date()) {
+/** 按作息表推算此刻的默认活动（工作日/周末；mode=free 时工作日不再默认上班）。 */
+export function routineFor(now = new Date(), routineInput = null) {
+  const r = normalizeRoutine(routineInput)
   const mins = now.getHours() * 60 + now.getMinutes()
   const weekend = now.getDay() === 0 || now.getDay() === 6
-  if (mins >= 23 * 60 + 30 || mins < 7 * 60) return { key: 'sleeping', text: '睡觉' }
+  const sleepStart = hmToMinutes(r.sleepStart, DEFAULT_ROUTINE.sleepStart)
+  const sleepEnd = hmToMinutes(r.sleepEnd, DEFAULT_ROUTINE.sleepEnd)
+  const asleep = sleepStart > sleepEnd
+    ? (mins >= sleepStart || mins < sleepEnd)
+    : (mins >= sleepStart && mins < sleepEnd)
+  if (asleep) return { key: 'sleeping', text: '睡觉' }
   if (weekend) return { key: 'leisure', text: '周末休闲' }
-  if (mins < 9 * 60 + 30) return { key: 'resting', text: '起床/早餐' }
-  if (mins < 12 * 60) return { key: 'working', text: '上班' }
-  if (mins < 14 * 60) return { key: 'eating', text: '午饭/午休' }
-  if (mins < 19 * 60) return { key: 'working', text: '上班' }
+  const workStart = hmToMinutes(r.workStart, DEFAULT_ROUTINE.workStart)
+  if (r.mode === 'free') {
+    if (mins < workStart) return { key: 'resting', text: '起床/早餐' }
+    if (mins < sleepStart) return { key: 'leisure', text: '休假' }
+    return { key: 'leisure', text: '睡前' }
+  }
+  const lunchStart = hmToMinutes(r.lunchStart, DEFAULT_ROUTINE.lunchStart)
+  const lunchEnd = hmToMinutes(r.lunchEnd, DEFAULT_ROUTINE.lunchEnd)
+  const workEnd = hmToMinutes(r.workEnd, DEFAULT_ROUTINE.workEnd)
+  if (mins < workStart) return { key: 'resting', text: '起床/早餐' }
+  if (mins < lunchStart) return { key: 'working', text: '上班' }
+  if (mins < lunchEnd) return { key: 'eating', text: '午饭/午休' }
+  if (mins < workEnd) return { key: 'working', text: '上班' }
   if (mins < 23 * 60) return { key: 'leisure', text: '下班放松' }
   return { key: 'leisure', text: '睡前' }
 }
@@ -249,7 +310,7 @@ function scheduleStartMs(s) {
 export function deriveUserContext(principalId, { now = new Date() } = {}) {
   const ctx = readUserContext(principalId)
   const nowMs = now.getTime()
-  const routine = routineFor(now)
+  const routine = routineFor(now, ctx.routine)
 
   let schedules = []
   try { schedules = readSchedules(principalId) } catch {}

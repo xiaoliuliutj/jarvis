@@ -10,14 +10,21 @@
  *     generate({ prompt, size }, config) → Promise<{ buffer, mimeType, meta }>
  *   }
  *
- * 扩展新服务（fal / 本地 SD / 其他）时：新建 provider 文件并加入 BUILTIN_PROVIDERS，
- * 再在 config/credentials.json 的 imagegen 段配置对应密钥即可。
+ * 默认 provider 的优先级：
+ *   1. config/multimodal.json → capabilities.imageGeneration（provider / apiKey / baseUrl / model）
+ *   2. config/credentials.json → imagegen.default（旧配置）
+ *
+ * 新增服务商：新建 provider 文件加入 BUILTIN_PROVIDERS；若走多模态配置体系，
+ * 在 core/multimodal 下实现驱动并在 config/multimodal.json 配置即可。
  */
 
 import zhipu from './zhipu.mjs'
 import necodex from './necodex.mjs'
+import aliyun from './aliyun.mjs'
+import { loadCredentials } from '../config.mjs'
+import { getCapabilityConfig } from '../multimodal/config.mjs'
 
-const BUILTIN_PROVIDERS = [zhipu, necodex]
+const BUILTIN_PROVIDERS = [zhipu, necodex, aliyun]
 
 const providers = [...BUILTIN_PROVIDERS]
 
@@ -39,6 +46,32 @@ export function listProviders() {
     supportsImageInput: !!p.supportsImageInput,
     ...(p.supportedModels ? { supportedModels: p.supportedModels } : {}),
   }))
+}
+
+/** 当前默认图像 provider（未显式指定时用）。返回 '' 表示无可用默认。 */
+export function resolveDefaultProviderId() {
+  try {
+    const cap = getCapabilityConfig('imageGeneration')
+    if (cap?.provider && cap.apiKey && cap.baseUrl && getProvider(cap.provider)) return cap.provider
+  } catch {}
+  try {
+    const imgCfg = loadCredentials()?.imagegen || {}
+    if (imgCfg.default && getProvider(imgCfg.default)) return imgCfg.default
+  } catch {}
+  return ''
+}
+
+/** provider 是否已配置（credentials.imagegen 或 multimodal.imageGeneration 任一有 key）。 */
+export function isProviderConfigured(id) {
+  try {
+    const imgCfg = loadCredentials()?.imagegen || {}
+    if (imgCfg[id]?.apiKey) return true
+  } catch {}
+  try {
+    const cap = getCapabilityConfig('imageGeneration')
+    if (cap?.provider === id && cap.apiKey && cap.baseUrl) return true
+  } catch {}
+  return false
 }
 
 /**

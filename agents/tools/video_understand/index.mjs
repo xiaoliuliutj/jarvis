@@ -6,8 +6,9 @@
  *   2. ffmpeg 按时间均匀或固定间隔抽帧（JPEG），保存到
  *      userdata/<principal>/files/video-frames/<批次>/（保留 7 天、最近 30 批）
  *   3. 返回每帧时间戳和路径，模型可直接用 Read 查看图片；
- *      如果传了 question，还会把抽出的帧拼成一张拼图，交给视觉大模型
- *      （智谱 GLM-4.6V-Flash，忙时自动退到 GLM-4V-Flash）分析并返回文字结论。
+ *      如果传了 question，还会把抽出的帧拼成一张拼图，交给视觉大模型分析。
+ *      默认走 config/multimodal.json → capabilities.videoUnderstanding
+ *      （aliyun：qwen3.8-omni-flash）；未配置时回退智谱 GLM-4.6V-Flash / GLM-4V-Flash。
  *   只处理画面，不做音频转写。
  *
  * ffmpeg / ffprobe 查找顺序：
@@ -24,6 +25,8 @@ import fs from 'fs'
 import path from 'path'
 import { filesDir, workspaceDir, ensureDir } from '../../../core/paths.mjs'
 import { loadCredentials } from '../../../core/config.mjs'
+import { getCapabilityConfig } from '../../../core/multimodal/config.mjs'
+import * as aliyunDriver from '../../../core/multimodal/aliyun.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '../../..')
 const principalId = process.env.JARVIS_PRINCIPAL_ID || ''
@@ -176,17 +179,21 @@ function getZhipuKey() {
   }
 }
 
+function buildVideoPrompt(timestamps, question) {
+  const timeList = timestamps.map(t => formatDuration(t)).join('、')
+  return [
+    `下面这张图片是从同一个视频中按时间顺序抽取的 ${timestamps.length} 帧画面拼成的拼图（按从左到右、先上后下的顺序排列），对应的时间点依次为：${timeList}。`,
+    '请把这些格子理解成同一段视频在不同时刻的连续画面（不是一张静态图），注意描述随时间发生的动作和变化；看不清或不确定的地方请直接说明。',
+    `问题：${question}`,
+  ].join('\n')
+}
+
 /** 调智谱视觉大模型分析拼图；模型按顺序回退（GLM-4.6V-Flash 限流时用 GLM-4V-Flash）。 */
 async function analyzeWithZhipu({ sheetPath, timestamps, question, model: preferredModel }) {
   const apiKey = getZhipuKey()
   if (!apiKey) throw new Error('未配置智谱 API Key（config/credentials.json → imagegen.zhipu.apiKey）')
   const b64 = fs.readFileSync(sheetPath).toString('base64')
-  const timeList = timestamps.map(t => formatDuration(t)).join('、')
-  const promptText = [
-    `下面这张图片是从同一个视频中按时间顺序抽取的 ${timestamps.length} 帧画面拼成的拼图（按从左到右、先上后下的顺序排列），对应的时间点依次为：${timeList}。`,
-    '请把这些格子理解成同一段视频在不同时刻的连续画面（不是一张静态图），注意描述随时间发生的动作和变化；看不清或不确定的地方请直接说明。',
-    `问题：${question}`,
-  ].join('\n')
+  const promptText = buildVideoPrompt(timestamps, question)
 
   const models = preferredModel ? [preferredModel, ...ZHIPU_VISION_MODELS.filter(m => m !== preferredModel)] : ZHIPU_VISION_MODELS
   const errors = []
@@ -234,11 +241,42 @@ async function analyzeWithZhipu({ sheetPath, timestamps, question, model: prefer
   throw new Error(errors.join('；') || '模型调用失败')
 }
 
-const server = new McpServer({ name: 'video_understand', version: '1.1.0' })
+/** 调阿里云百炼视觉模型（qwen3.8-omni-flash 等）分析拼图。 */
+async function analyzeWithAliyun(cfg, { sheetPath, timestamps, question, model }) {
+  const b64 = fs.readFileSync(sheetPath).toString('base64')
+  const promptText = buildVideoPrompt(timestamps, question)
+  const res = await aliyunDriver.chat(cfg, {
+    model: model || cfg.model || 'qwen3.8-omni-flash',
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } },
+        { type: 'text', text: promptText },
+      ],
+    }],
+    maxTokens: 1024,
+    temperature: 0.2,
+  })
+  return { model: res.model, text: res.text }
+}
+
+function resolveVideoVisionBackend() {
+  let cfg = null
+  try { cfg = getCapabilityConfig('videoUnderstanding') } catch {}
+  if (cfg && cfg.provider === 'aliyun' && cfg.apiKey && cfg.baseUrl) return { kind: 'aliyun', cfg }
+  return { kind: 'zhipu' }
+}
+
+const visionBackend = resolveVideoVisionBackend()
+const visionBackendDesc = visionBackend.kind === 'aliyun'
+  ? `阿里云百炼 ${visionBackend.cfg.model || 'qwen3.8-omni-flash'}`
+  : '智谱 GLM-4.6V-Flash / GLM-4V-Flash'
+
+const server = new McpServer({ name: 'video_understand', version: '1.2.0' })
 
 server.tool(
   'video_understand',
-  '视频理解：用 ffmpeg 从视频文件抽取关键帧（JPEG，带时间戳）返回图片路径，可用 Read 查看；如果提供 question，还会把帧拼成拼图交给视觉大模型（智谱 GLM-4.6V-Flash / GLM-4V-Flash）分析并返回文字结论。支持均匀抽帧或固定秒数间隔抽帧、起止时间与最大宽度；只处理画面，不做音频转写。',
+  `视频理解：用 ffmpeg 从视频文件抽取关键帧（JPEG，带时间戳）返回图片路径，可用 Read 查看；如果提供 question，还会把帧拼成拼图交给视觉大模型（当前默认 ${visionBackendDesc}）分析并返回文字结论。支持均匀抽帧或固定秒数间隔抽帧、起止时间与最大宽度；只处理画面，不做音频转写。`,
   {
     filePath: z.string().describe('视频文件路径（绝对路径，或相对工作区的路径）；收件箱里的视频直接填保存路径'),
     question: z.string().optional().describe('想从视频里知道什么/分析任务（例如"描述视频内容""画面里发生了什么"）。提供时调用视觉大模型分析抽帧拼图并返回文字结论；不提供则只返回帧图路径'),
@@ -247,7 +285,7 @@ server.tool(
     startSeconds: z.number().min(0).optional().describe('起始时间（秒），默认从头开始'),
     endSeconds: z.number().min(0).optional().describe('结束时间（秒），默认到视频结尾'),
     maxWidth: z.number().int().min(240).max(1920).optional().describe('每帧图片的最大宽度（像素），默认 768'),
-    model: z.string().optional().describe('模型分析用模型（默认 glm-4.6v-flash，限流或失败时自动回退 glm-4v-flash）'),
+    model: z.string().optional().describe('模型分析用模型（默认按配置；aliyun 默认 qwen3.8-omni-flash，智谱默认 glm-4.6v-flash 并自动回退 glm-4v-flash）'),
   },
   async ({ filePath, question, frames = 8, intervalSeconds, startSeconds, endSeconds, maxWidth = 768, model }) => {
     try {
@@ -340,12 +378,10 @@ server.tool(
           lines.push('', `⚠️ 模型分析失败：拼图生成失败（可改用 Read 查看上面的帧）`)
         } else {
           try {
-            const result = await analyzeWithZhipu({
-              sheetPath,
-              timestamps: outFrames.map(f => f.t),
-              question: ask,
-              model,
-            })
+            const framesTs = outFrames.map(f => f.t)
+            const result = visionBackend.kind === 'aliyun'
+              ? await analyzeWithAliyun(visionBackend.cfg, { sheetPath, timestamps: framesTs, question: ask, model })
+              : await analyzeWithZhipu({ sheetPath, timestamps: framesTs, question: ask, model })
             lines.push('', `🤖 模型分析（${result.model}）：`, result.text)
           } catch (err) {
             lines.push('', `⚠️ 模型分析失败：${err.message}（可改用 Read 查看上面的帧）`)

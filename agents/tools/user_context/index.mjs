@@ -46,12 +46,20 @@ server.tool(
     address: z.string().optional().describe('地址描述'),
     lat: z.number().optional().describe('纬度'),
     lon: z.number().optional().describe('经度'),
+    routineMode: z.enum(['work', 'free']).optional().describe('作息模式：work=工作日上班作息；free=休假/不上班（工作日不再默认上班，白天按空闲处理）'),
+    sleepStart: z.string().optional().describe('作息：入睡时间 HH:MM（默认 23:30）'),
+    sleepEnd: z.string().optional().describe('作息：起床时间 HH:MM（默认 07:00）'),
+    workStart: z.string().optional().describe('作息：上班/活动开始时间 HH:MM（默认 09:30；free 模式用作起床/早餐结束点）'),
+    workEnd: z.string().optional().describe('作息：下班时间 HH:MM（默认 19:00）'),
+    lunchStart: z.string().optional().describe('作息：午饭开始 HH:MM（默认 12:00）'),
+    lunchEnd: z.string().optional().describe('作息：午饭结束 HH:MM（默认 14:00）'),
     source: z.enum(['user', 'probe']).optional().describe('可选：来源，默认 user（主人说的）；定时探测传 probe'),
   },
   async (input = {}) => {
     const hasUpdate = [
       'activityKey', 'activityText', 'activityUntil', 'note',
       'city', 'district', 'address', 'lat', 'lon',
+      'routineMode', 'sleepStart', 'sleepEnd', 'workStart', 'workEnd', 'lunchStart', 'lunchEnd',
     ].some(k => input[k] !== undefined)
     const action = input.action || (hasUpdate ? 'update' : 'get')
     const source = input.source || 'user'
@@ -73,9 +81,19 @@ server.tool(
       if (Number.isFinite(input.lon)) location.lon = input.lon
       if (Object.keys(location).length) patch.location = { ...location, source }
 
+      const routine = {}
+      if (hasValue(input.routineMode)) routine.mode = input.routineMode
+      if (hasValue(input.sleepStart)) routine.sleepStart = input.sleepStart
+      if (hasValue(input.sleepEnd)) routine.sleepEnd = input.sleepEnd
+      if (hasValue(input.workStart)) routine.workStart = input.workStart
+      if (hasValue(input.workEnd)) routine.workEnd = input.workEnd
+      if (hasValue(input.lunchStart)) routine.lunchStart = input.lunchStart
+      if (hasValue(input.lunchEnd)) routine.lunchEnd = input.lunchEnd
+      if (Object.keys(routine).length) patch.routine = routine
+
       if (input.note !== undefined) patch.note = input.note
       if (!Object.keys(patch).length) {
-        return { content: [{ type: 'text', text: '❌ 没有可更新的字段（activityKey/activityText/activityUntil/note/city/district/address/lat/lon 至少给一个）' }] }
+        return { content: [{ type: 'text', text: '❌ 没有可更新的字段（activityKey/activityText/activityUntil/note/city/district/address/lat/lon/routineMode 至少给一个）' }] }
       }
       updateUserContext(principalId, patch)
       return {

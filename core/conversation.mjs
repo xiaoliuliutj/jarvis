@@ -35,10 +35,14 @@ import {
   setSessionContext,
   getSessionContext,
   markSessionContextCompacted,
+  readSettings,
 } from './app-store.mjs'
 import { readTranscriptUsage } from './usage-transcript.mjs'
 import { compactSessionContext } from './context-compactor.mjs'
-import { sanitizeOutgoingText } from './text-filter.mjs'
+import { sanitizeOutgoingText, splitVoiceText } from './text-filter.mjs'
+import { beginTurn, endTurn } from './turn-control.mjs'
+
+export { interruptTurn, isTurnActive, getActiveTurn } from './turn-control.mjs'
 
 const locks = new Map()
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 200000
@@ -386,6 +390,7 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
         canUseTool,
         contextHints,
         reloadMcpServers: () => buildServers(),
+        abortController,
         memory: { append: (entry) => store.appendMemory(principalId, entry) },
       })) {
         if (event.type === 'session' && event.sessionId) {
@@ -425,22 +430,29 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
       }
     }
 
-    await runOnce()
-
-    if (!result) throw new Error('Agent 没有返回 result')
-
-    // Bridge 重启后的首条消息：SDK 的 resume 有时会先返回一个空的 0 回合 result。
-    // 这里重试一次；仍为空则给用户一句兜底，避免静默丢消息。
-    if (!result.text && !result.isError && (result.turns ?? 0) === 0 && toolRecords.length === 0) {
-      logWarn('turn.empty.retry', '', { principalId, source })
+    // 登记本回合的 AbortController：PC / App 的「打断」入口通过 core/turn-control 中止它
+    const abortController = beginTurn(principalId, { source })
+    try {
       await runOnce()
+
       if (!result) throw new Error('Agent 没有返回 result')
+
+      // Bridge 重启后的首条消息：SDK 的 resume 有时会先返回一个空的 0 回合 result。
+      // 这里重试一次；仍为空则给用户一句兜底，避免静默丢消息。被打断的回合不重试。
+      if (!result.interrupted && !result.text && !result.isError && (result.turns ?? 0) === 0 && toolRecords.length === 0) {
+        logWarn('turn.empty.retry', '', { principalId, source })
+        await runOnce()
+        if (!result) throw new Error('Agent 没有返回 result')
+      }
+    } finally {
+      endTurn(principalId, abortController)
     }
 
     logInfo('turn.result', '', {
       principalId,
       source,
       isError: !!result.isError,
+      interrupted: !!result.interrupted,
       cost: result.cost ?? 0,
       turns: result.turns ?? 0,
     })
@@ -460,13 +472,32 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
 
     const finalAgentSessionId = result.sessionId || agentSessionId || persistSessionId
     const finalSessionId = persistSessionId || finalAgentSessionId
-    if (!finalSessionId || !finalAgentSessionId) throw new Error('Agent 没有返回 sessionId')
+    if (!finalSessionId || !finalAgentSessionId) {
+      if (result.interrupted) {
+        // 还没拿到会话 ID 就被打断：不落盘，直接结束本回合
+        logInfo('turn.interrupted', '', { principalId, source, beforeSession: true })
+        const earlyText = source === 'cron' ? '' : '（已打断）'
+        const early = { text: earlyText, cost: 0, turns: 0, isError: false, interrupted: true, sessionId: null }
+        emit({ type: 'result', principalId, sessionId: null, ...early })
+        return early
+      }
+      throw new Error('Agent 没有返回 sessionId')
+    }
 
     let text = result.isError
       ? sanitizeForUser(principal, result.text)
       : result.text
     let silentTurn = false
-    if (!result.isError) {
+    if (result.interrupted) {
+      // 用户打断：聊天回合告诉用户已停手（带上已经吐出的部分文字）；定时任务静默收尾，不打扰。
+      if (source === 'cron') {
+        text = ''
+        silentTurn = true
+      } else {
+        const partial = text ? splitVoiceText(sanitizeOutgoingText(text).text).text : ''
+        text = partial ? `${partial}\n\n（已打断）` : '（已打断）'
+      }
+    } else if (!result.isError) {
       // 所有面向用户的回复统一清理控制标记；cron 的 silent 表示本次不打扰。
       const clean = sanitizeOutgoingText(text)
       if (source === 'cron' && clean.silent) {
@@ -476,9 +507,20 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
         text = clean.text
       }
     }
-    if (!text && !result.isError && !silentTurn) {
+    if (!text && !result.isError && !silentTurn && !result.interrupted) {
       logWarn('turn.empty', '', { principalId, source, turns: result.turns ?? 0 })
       text = '刚才那条没处理成功，再说一遍喵～'
+    }
+
+    // 语音回复：<voice>…</voice> 里是「要念出来的口语段」，拆分出来给语音合成用。
+    // 语音回复开启时，口语段只进语音条、不再重复留在正文里；未开启时残留标记只去标记、内容保留在正文。
+    let voiceText = ''
+    if (!result.isError && !silentTurn && text) {
+      let voiceReplyOn = false
+      try { voiceReplyOn = !!readSettings(principalId)?.voiceReply } catch {}
+      const split = splitVoiceText(text, { hideVoice: voiceReplyOn && !result.interrupted })
+      text = split.text
+      if (!result.interrupted) voiceText = split.voiceText
     }
 
     store.ensureSession(principalId, finalSessionId, {
@@ -521,6 +563,7 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
           cronTaskId: cronMeta?.taskId || '',
         } : {}),
         isError: !!result.isError,
+        ...(result.interrupted ? { interrupted: true } : {}),
         timestamp: new Date().toISOString(),
       })
     }
@@ -707,9 +750,11 @@ export async function runTurn({ principalId, prompt, displayText = null, userAtt
 
     const finalResult = {
       text,
+      ...(voiceText ? { voiceText } : {}),
       cost: result.cost ?? 0,
       turns: result.turns ?? 0,
       isError: !!result.isError,
+      interrupted: !!result.interrupted,
       sessionId: finalSessionId,
     }
     emit({ type: 'result', principalId, sessionId: finalSessionId, ...finalResult })

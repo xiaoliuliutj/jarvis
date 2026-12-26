@@ -18,12 +18,13 @@ import { spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
-import { ROOT, PC_MAIN_ID } from '../core/paths.mjs'
+import { ROOT, PC_MAIN_ID, outboxDir } from '../core/paths.mjs'
 import { loadBridgeConfig } from '../core/config.mjs'
 import { resolvePrincipal, getPrincipal, listPrincipals, getPrimaryAccount } from '../core/principals.mjs'
 import { ensureUser, getCurrentSession, readPersona, lastUserMessageAt } from '../core/user-store.mjs'
 import { generateInterimNotice } from '../core/interim-notice.mjs'
 import { runTurn } from '../core/conversation.mjs'
+import { killAllWarmSessions, disposeAllWarmSessions } from '../agents/agent.mjs'
 import { Scheduler } from '../core/scheduler.mjs'
 import { startCronManager } from '../core/cron.mjs'
 import { syncAllScheduleReminders, buildScheduleReminderPrompt, markScheduleReminderSent, findSchedule, prepareScheduleConfirm, finalizeScheduleConfirm, formatScheduleConfirmTemplate, SCHEDULE_TASK_KIND, SCHEDULE_CONFIRM_KIND } from '../core/schedule.mjs'
@@ -40,6 +41,8 @@ import { sanitizeOutgoingText } from '../core/text-filter.mjs'
 import { readOwnerToken, verifyOwnerToken } from '../core/owner-token.mjs'
 import { createApproval, waitForDecision } from '../core/admin-approvals.mjs'
 import { ensureFileDirs, prepareInbound, listOutboxFiles, takeOutboxBatch, markOutboxSent, isImageFile } from '../core/files.mjs'
+import { synthesizeSpeechResult, voiceStyleForState } from '../core/voice.mjs'
+import { readState, evaluateState } from '../core/state.mjs'
 import { logInfo, logWarn, logError } from '../core/logger.mjs'
 
 const config = loadBridgeConfig()
@@ -140,6 +143,63 @@ async function sendReply(principalId, sourceType, accountId, externalUserId, res
     await sendText(principalId, sourceType, accountId, externalUserId, result.text, replyTo)
   } catch (err) {
     logError('reply.fail', err.message, { principalId, sourceType })
+  }
+}
+
+/**
+ * 语音回复：App 设置里开启「语音回复」后，把回复里 <voice>…</voice> 圈出的口语段
+ * 合成为语音写入发件箱，随后 deliverOutbox 会把它作为音频消息发出。
+ * 没有 <voice> 段或合成失败时只发文字，不影响正常回复。
+ */
+async function queueVoiceReply(principalId, sourceType, result) {
+  if (sourceType !== 'app') return
+  const text = String(result?.voiceText || '').trim()
+  if (!text || result?.isError) return
+  let enabled = false
+  try { enabled = !!readAppSettings(principalId)?.voiceReply } catch {}
+  if (!enabled) return
+  // 先取当前状态，再按状态生成语音风格（基础猫娘音色不变，调语速/音调/音量 + 风格指令）
+  let style = null
+  let stateInfo = null
+  try {
+    const st = readState(principalId)
+    const view = evaluateState(st, new Date())
+    stateInfo = {
+      mood: Number(st.mood) || 0,
+      energy: Math.round(Number(st.energy) || 0),
+      affection: Math.round(Number(st.affection) || 0),
+      state: view.stateLabel || '',
+      special: view.special || '',
+    }
+    style = voiceStyleForState({
+      mood: st.mood,
+      energy: st.energy,
+      affection: st.affection,
+      modifiers: view.modifiers,
+      special: view.special,
+    })
+  } catch {}
+  try {
+    // 情绪控制标签只拼进给 TTS 的文本，不会出现在正文里
+    const speechText = style?.tag ? `${style.tag}${text}` : text
+    const speech = await synthesizeSpeechResult(speechText, style || {})
+    const ext = speech.mimeType === 'audio/mpeg' ? '.mp3' : '.wav'
+    const dir = outboxDir(principalId)
+    fs.mkdirSync(dir, { recursive: true })
+    const d = new Date()
+    const pad = n => String(n).padStart(2, '0')
+    const fileName = `语音回复_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${ext}`
+    fs.writeFileSync(path.join(dir, fileName), speech.buffer)
+    logInfo('voice.reply.gen', fileName, {
+      principalId,
+      bytes: speech.buffer.length,
+      provider: speech.provider || '',
+      model: speech.model || '',
+      state: stateInfo,
+      style: style ? { rate: style.rate, pitch: style.pitch, volume: style.volume, tag: style.tag || '', instruction: style.instruction } : null,
+    })
+  } catch (err) {
+    logWarn('voice.reply.fail', err.message, { principalId })
   }
 }
 
@@ -429,6 +489,9 @@ export function routeIncoming({
         text: result.text,
       })
     }
+
+    // 开启「语音回复」时，把文字回复合成为语音一并写入发件箱
+    await queueVoiceReply(principal.id, sourceType, result)
 
     // 回合结束后投递发件箱
     await deliverOutbox(principal.id, sourceType, accountId, externalUserId, replyTo)
@@ -864,6 +927,8 @@ function restartBridgeProcess(delayMs = 500) {
     child.unref()
     fs.closeSync(outFd)
     fs.closeSync(errFd)
+    // 先杀掉常驻 Agent 会话的 CLI 进程树（含 MCP 工具子进程），别让它们变成孤儿
+    try { killAllWarmSessions('bridge-restart') } catch {}
     process.exit(0)
   }, delayMs)
 }
@@ -992,13 +1057,14 @@ server.on('error', (err) => {
 
 // ── 退出 ──────────────────────────────────────────────────────────────────────
 
-function shutdown() {
+async function shutdown() {
   console.log('[bridge] shutting down...')
   cron.stop()
   clearInterval(moodDriftTimer)
   for (const adapter of Object.values(adapters)) adapter.stop?.()
   server.close()
   wss.close()
+  try { await disposeAllWarmSessions('shutdown') } catch {}
   process.exit(0)
 }
 

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123b2f" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.png" />
-  <link rel="stylesheet" href="/style.css?v=106" />
+  <link rel="stylesheet" href="/style.css?v=115" />
   <title>Jarvis</title>
 </head>
 <body>
@@ -19,6 +19,7 @@
           <span id="moodBadge" class="mood-badge hidden" title="当前心情"></span>
         </div>
         <div class="top-right">
+          <button id="refreshChatBtn" class="top-refresh-btn" type="button" aria-label="刷新会话" title="刷新会话">⟳</button>
           <button id="personaEntry" class="persona-entry" type="button" title="AI 人设与运行状态">⚙ AI 人设</button>
           <span id="ownerChip" class="chip owner hidden" title="Owner 权限已启用">Owner</span>
         </div>
@@ -55,20 +56,29 @@
           <div id="chatScrollbar" class="chat-scrollbar hidden">
             <div id="chatScrollbarThumb" class="chat-scrollbar-thumb"></div>
           </div>
-          <button id="refreshChatBtn" class="chat-refresh-btn" aria-label="刷新会话" title="刷新会话">⟳</button>
           <button id="scrollBottomBtn" class="scroll-bottom-btn hidden" aria-label="回到最下方">↓</button>
         </div>
         <div id="runStatus" class="run-status hidden" role="status" aria-live="polite">
           <span class="run-dot" aria-hidden="true"></span>
           <span id="runStatusText" class="run-status-text">思考中喵…</span>
           <span id="runStatusElapsed" class="run-status-elapsed"></span>
+          <button id="runInterruptBtn" class="run-interrupt-btn" type="button" aria-label="打断当前回合" title="打断 Jarvis">打断</button>
         </div>
-        <div id="attachPreview" class="attach-preview"></div>
         <footer id="composer">
-          <button id="attachBtn" class="icon-btn" aria-label="附件">＋</button>
+          <div id="attachPreview" class="attach-preview"></div>
           <input type="file" id="fileInput" multiple accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.zip,.rar,.7z" hidden />
-          <textarea id="input" rows="1" placeholder="和 Jarvis 说点什么喵～"></textarea>
-          <button id="sendBtn" class="send-btn" aria-label="发送">发送</button>
+          <button id="voiceModeBtn" class="composer-icon-btn" type="button" aria-label="语音输入" title="语音输入">
+            <svg class="ic-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/><line x1="8.5" y1="21" x2="15.5" y2="21"/></svg>
+            <svg class="ic-kb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M6.5 9.5h.01M10 9.5h.01M13.5 9.5h.01M17 9.5h.01M6.5 12.5h.01M10 12.5h.01M13.5 12.5h.01M17 12.5h.01M8 15.5h8"/></svg>
+          </button>
+          <div class="composer-field">
+            <textarea id="input" rows="1" placeholder="和 Jarvis 说点什么喵～"></textarea>
+            <button id="talkBtn" class="talk-btn hidden" type="button">按住 说话</button>
+          </div>
+          <button id="attachBtn" class="composer-icon-btn attach-btn" type="button" aria-label="附件" aria-expanded="false" title="附件">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><line x1="12" y1="7.5" x2="12" y2="16.5"/><line x1="7.5" y1="12" x2="16.5" y2="12"/></svg>
+          </button>
+          <button id="sendBtn" class="send-btn" type="button" aria-label="发送">发送</button>
         </footer>
       </section>
 
@@ -339,6 +349,17 @@
           <button id="notifyTestBtn" class="ghost-btn wide">发送测试通知</button>
         </div>
 
+        <div class="settings-section" id="voiceReplySection">
+          <div class="section-head">
+            <h3>语音回复</h3>
+          </div>
+          <label class="check-row">
+            <input id="voiceReplyToggle" type="checkbox" />
+            <span>Jarvis 回复时附带语音（只念口语段 + 文字详情）</span>
+          </label>
+          <p class="hint">开启后，Jarvis 会把回复里适合念出来的口语部分（打招呼、简单结论、猫娘语气）合成一条语音消息发回来，详细内容看文字就行。</p>
+        </div>
+
         <div class="settings-section">
           <div class="section-head">
             <h3>测试模式</h3>
@@ -395,6 +416,7 @@
         <button class="sheet-item" data-kind="image"><span class="sheet-icon">🖼️</span><span>图片</span></button>
         <button class="sheet-item" data-kind="camera"><span class="sheet-icon">📷</span><span>拍照</span></button>
         <button class="sheet-item" data-kind="video"><span class="sheet-icon">🎬</span><span>视频</span></button>
+        <button class="sheet-item" data-kind="cameraVideo"><span class="sheet-icon">🎥</span><span>拍视频</span></button>
         <button class="sheet-item" data-kind="audio"><span class="sheet-icon">🎤</span><span>语音</span></button>
         <button class="sheet-item" data-kind="file"><span class="sheet-icon">📄</span><span>文件</span></button>
       </div>
@@ -708,6 +730,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=116"></script>
+  <script src="/app.js?v=119"></script>
 </body>
 </html>

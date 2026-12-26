@@ -64,6 +64,8 @@ const DEFAULT_SETTINGS = {
   // AI 人设的运行状态语气：auto=跟随人设自动判断，cat=猫娘，plain=简洁，custom=自定义后缀
   aiStatusStyle: 'auto',
   aiStatusSuffix: '',
+  // 语音回复：开启后 App 里每条文字回复额外合成一条语音消息发回
+  voiceReply: false,
   updatedAt: null,
 }
 

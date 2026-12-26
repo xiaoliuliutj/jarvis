@@ -42,6 +42,7 @@ Electron（PC，React + Vite，主会话）
 - 每个入口是独立 adapter（`bridge/adapters/app.mjs`、`weixin.mjs`），共用同一个 Bridge 和用户体系。
 - Electron 跑 PC UI、主会话 `pc-main`（maintainer，独占 main lane）和 main 的 cron / 日程任务；Bridge 跑外部 adapter、每用户 Scheduler（并发 2、同 principal 串行）、用户 cron、日程提醒、设备事件和管理员审批。
 - 会话读取与用量统计走 `worker_threads` 查询 worker（`core/query-worker.mjs`）+ 读缓存 / 会话尾部快照，worker 异常自动回退主线程。
+- Agent CLI 会话常驻（`agents/agent-session.mjs`）：每个工作区保活一个已初始化 CLI + MCP 工具进程的会话，后续消息直接复用（空闲 5 分钟或配置变化时回收，`JARVIS_AGENT_IDLE_MS` 可调）。
 - 不建数据库，全部使用 JSON / JSONL；每用户数据在 `userdata/<principalId>/`，互不读取。
 
 ## 快速开始

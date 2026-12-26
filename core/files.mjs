@@ -17,6 +17,7 @@ import fs from 'fs'
 import path from 'path'
 import { inboxDir, outboxDir, sentDir, screenshotsDir, ensureDir } from './paths.mjs'
 import { parseFilePreview } from './file-parsers/index.mjs'
+import { transcribeAudio } from './voice.mjs'
 
 export const MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024        // 单个附件上限 20MB
 export const MAX_ATTACHMENTS_PER_MESSAGE = 3              // 每条消息最多处理 3 个附件
@@ -62,6 +63,19 @@ export function formatSize(bytes) {
 
 // 可走图片消息通道的扩展名
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'])
+const AUDIO_EXTS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.amr', '.webm', '.opus'])
+const VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.3gp', '.mkv', '.avi'])
+
+function mimeOfAudioExt(fileName) {
+  const ext = path.extname(String(fileName || '')).toLowerCase()
+  if (ext === '.wav') return 'audio/wav'
+  if (ext === '.mp3') return 'audio/mpeg'
+  if (ext === '.ogg' || ext === '.opus') return 'audio/ogg'
+  if (ext === '.webm') return 'audio/webm'
+  if (ext === '.aac') return 'audio/aac'
+  if (ext === '.amr') return 'audio/amr'
+  return 'audio/mp4'
+}
 
 export function isImageFile(fileName) {
   return IMAGE_EXTS.has(path.extname(String(fileName || '')).toLowerCase())
@@ -169,8 +183,17 @@ export async function prepareInbound(principalId, attachments = []) {
     if (preview.text) {
       lines.push(`   内容预览（前 3000 字${preview.meta?.truncated ? '，已截断' : ''}）：`)
       lines.push(preview.text)
+    } else if (f.kind === 'audio' || AUDIO_EXTS.has(path.extname(f.name).toLowerCase())) {
+      try {
+        const transcript = await transcribeAudio(f.buffer, f.name, mimeOfAudioExt(f.name))
+        lines.push(transcript ? `   语音转写内容：${transcript}` : '   说明：这是一段语音，转写结果为空（可能没有清晰人声）。')
+      } catch (err) {
+        lines.push(`   说明：这是一段语音，但语音转写失败（${err?.message || err}）；可以用 Read 工具读取原文件路径确认。`)
+      }
     } else if (f.kind === 'image') {
-      lines.push('   说明：这是一张图片，可直接用 Read 工具查看内容。')
+      lines.push('   说明：这是一张图片，可用 image_understand 工具理解内容（也可直接用 Read 查看）。')
+    } else if (f.kind === 'video' || VIDEO_EXTS.has(path.extname(f.name).toLowerCase())) {
+      lines.push('   说明：这是一段视频，可用 video_understand 工具抽帧分析画面（只处理画面，不做音频转写）。')
     } else if (preview.meta?.note) {
       lines.push(`   说明：${preview.meta.note}`)
     }
