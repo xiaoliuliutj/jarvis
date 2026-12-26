@@ -1147,11 +1147,14 @@ body.viewer-open { overflow: hidden; }
 
 .attach-preview {
   flex: 0 0 auto;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
   display: flex;
   gap: 8px;
   overflow-x: auto;
   padding: 8px 12px 0;
-  background: var(--canvas);
+  background: transparent;
 }
 .attach-preview:empty { display: none; }
 .attach-chip {
