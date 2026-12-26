@@ -1736,7 +1736,7 @@ body.viewer-open { overflow: hidden; }
 }
 .sheet-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 18px 10px;
   padding: 4px 4px 8px;
 }
