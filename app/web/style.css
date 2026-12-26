@@ -1049,6 +1049,7 @@ body.viewer-open { overflow: hidden; }
 
 /* 微信式输入栏布局，沿用深绿主题配色：左侧语音切换 / 中间输入框或按住说话 / 右侧加号或发送 */
 #composer {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   align-items: flex-end;
@@ -1146,14 +1147,14 @@ body.viewer-open { overflow: hidden; }
 #composer.voice-mode .attach-btn { display: inline-flex; }
 
 .attach-preview {
-  flex: 0 0 auto;
-  align-self: flex-start;
-  width: fit-content;
-  max-width: 100%;
+  position: absolute;
+  left: 12px;
+  bottom: calc(100% + 6px);
+  max-width: calc(100% - 24px);
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding: 8px 12px 0;
+  z-index: 6;
   background: transparent;
 }
 .attach-preview:empty { display: none; }
