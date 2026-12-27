@@ -50,3 +50,5 @@ desktop.ini
 
 # 引用的外部参考书（42MB，不入库）
 docs/legacy/deep-dive-claude-code/
+.selvedge/backups/
+.selvedge/hook_sessions/

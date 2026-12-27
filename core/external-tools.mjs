@@ -254,9 +254,13 @@ function validateExternalTool(input, { partial = false } = {}) {
       throw new Error('该 Android 原生工具尚未接入执行层，不能设为可用')
     }
   }
-  if (input.available === true
-    && (input.provider === TOOL_PROVIDER.MCP || input.provider === TOOL_PROVIDER.HTTP)) {
-    throw new Error('MCP/HTTP 外接工具尚未实现，不能设为可用')
+  if (input.available === true && input.provider === TOOL_PROVIDER.HTTP) {
+    throw new Error('HTTP 外接工具尚未实现，不能设为可用')
+  }
+  if (input.available === true && input.provider === TOOL_PROVIDER.MCP) {
+    if (!String(input.impl?.command || '').trim()) {
+      throw new Error('MCP 外接工具设为可用需要 impl.command（本地 stdio MCP server 启动命令）')
+    }
   }
 }
 
