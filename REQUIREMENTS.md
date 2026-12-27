@@ -74,7 +74,7 @@ userdata/admin-bridge/                  管理员授权请求文件
 
 - **系统工具**（`agents/tools/`，随项目维护）：天气、日历 / 节日、日程、cron、笔记、人设、状态、主人状态、账本、文件生成 `file_builder`、图片 `image_gen` / `abstract_image` / `image_understand`、视频理解 `video_understand`、视频生成 `video_gen`、语音生成 `speech_gen`、位置、截图、键鼠模拟、输入会话、重启、解压、读 Word、管理员授权等。
 - **用户工具**：`_meta` 工具创建，存 `userdata/tools/<ownerId>/`，全局可用；创建者或 main 可改；可设 `access=owner`（仅主人和主会话可见）。
-- **外接工具**（`core/external-tools.mjs`）：全局定义、每用户启用；内置安卓原生工具（`android_notification`、`android_alarm`、`android_location`、`android_sms`、`android_app_status`），并支持 MCP / HTTP 类型；定义存 `config/external-tools.json` 或代码内置。
+- **外接工具**（`core/external-tools.mjs`）：全局定义、每用户启用；内置安卓原生工具（`android_notification`、`android_alarm`、`android_location`、`android_sms`、`android_app_status`）；MCP 类型已接入本地 stdio server（`core/tool-providers/mcp.mjs`：`impl.command` 启动命令、`args`、`env`、`server` 名称、`timeout`、`alwaysLoad`，设为可用需要 `impl.command`）；HTTP 类型仍为占位；定义存 `config/external-tools.json` 或代码内置。
 - 系统工具只能由 maintainer / owner 通过项目文件修改。
 
 ## 6. 日程系统
